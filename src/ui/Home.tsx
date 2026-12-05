@@ -113,7 +113,7 @@ export function Home() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 500 * 1024 * 1024) return toast("That file is over 500 MB. Trim it and try again.", "error");
+    if (file.size > 4 * 1024 * 1024 * 1024) return toast("That file is over 4 GB. Trim it and try again.", "error");
     const id = await importFile(file);
     toast("Importing — transcription starts in a moment");
     go("m/" + id + "?tab=transcript");

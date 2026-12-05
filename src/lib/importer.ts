@@ -59,21 +59,46 @@ async function feedPieces(meetingId: string, blob: Blob) {
   store.update(meetingId, { peaks, duration: start, hasPcm: true });
 }
 
+/** "Call with Lee, Sam-20261204_075639-Meeting Recording.mp4" → title + start time. */
+export function parseFileName(name: string, lastModified?: number) {
+  let title = name.replace(/\.[^.]+$/, "");
+  let when: Date | null = null;
+  const teams = title.match(/^(.*?)[-_ ]+(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:[-_ ]+Meeting Recording)?$/i);
+  const zoom = title.match(/^GMT(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})_(.*)$/i);
+  if (teams) {
+    title = teams[1].trim();
+    when = new Date(+teams[2], +teams[3] - 1, +teams[4], +teams[5], +teams[6], +teams[7]);
+  } else if (zoom) {
+    when = new Date(Date.UTC(+zoom[1], +zoom[2] - 1, +zoom[3], +zoom[4], +zoom[5], +zoom[6]));
+    title = zoom[7].replace(/_/g, " ").replace(/\s*Recording\s*$/i, "").trim() || "Zoom call";
+  }
+  title = title.replace(/[_]+/g, " ").replace(/\s{2,}/g, " ").trim() || "Imported recording";
+  if (when && isNaN(+when)) when = null;
+  return { title, createdAt: (when || new Date(lastModified || Date.now())).toISOString() };
+}
+
+const KEEP_ORIGINAL_MAX = 300 * 1024 * 1024;
+
 export async function importFile(file: File) {
+  const parsed = parseFileName(file.name, file.lastModified);
   const m = newMeeting({
-    title: file.name.replace(/\.[^.]+$/, ""),
+    title: parsed.title,
     titleIsAuto: true,
     status: "processing",
     source: "import",
-    createdAt: new Date(file.lastModified || Date.now()).toISOString(),
+    createdAt: parsed.createdAt,
     hasPcm: false,
   });
   const key = `${m.id}:original`;
-  await store.add({ ...m, audioFiles: [{ name: file.name, type: file.type || "audio/mpeg", key }] });
-  try {
-    await db.saveAudio(key, await file.arrayBuffer(), file.type || "audio/mpeg");
-  } catch {
-    /* storage full: still transcribe */
+  const keep = file.size <= KEEP_ORIGINAL_MAX;
+  await store.add({ ...m, audioFiles: keep ? [{ name: file.name, type: file.type || "audio/mpeg", key }] : [] });
+  if (keep) {
+    try {
+      // Stored as a Blob so a big file is never copied into memory.
+      await db.saveAudio(key, file, file.type || "audio/mpeg");
+    } catch {
+      /* storage full: still transcribe */
+    }
   }
   void runDecode(m.id, file);
   return m.id;
@@ -95,12 +120,38 @@ export async function processStoredAudio(meetingId: string) {
 
 async function runDecode(meetingId: string, blob: Blob) {
   setProgress(meetingId, 0);
+  transcriber.hold(meetingId);
+  await db.setKv("importing:" + meetingId, true);
   try {
     await feedPieces(meetingId, blob);
+    transcriber.release(meetingId);
+    await db.setKv("importing:" + meetingId, null);
     await transcriber.finishIfDone(meetingId);
   } catch (e: any) {
-    store.update(meetingId, { status: "error", error: e.message || "This audio could not be read." });
+    transcriber.release(meetingId);
+    await db.setKv("importing:" + meetingId, null);
+    store.update(meetingId, { status: "error", error: friendlyDecodeError(e) });
   } finally {
+    transcriber.release(meetingId);
     setProgress(meetingId, undefined);
   }
+}
+
+/** An import that was cut off (app closed, phone locked too long) starts over on next launch. */
+export async function resumeInterruptedImports() {
+  for (const m of store.all().filter((x) => x.source === "import" && x.status === "processing")) {
+    if (progress.has(m.id) || !(await db.kv("importing:" + m.id))) continue;
+    if (m.audioFiles[0]) void processStoredAudio(m.id);
+    else {
+      await db.setKv("importing:" + m.id, null);
+      store.update(m.id, { status: "error", error: "The import stopped before it finished. Import the file again and keep the app open until it's done." });
+    }
+  }
+}
+
+function friendlyDecodeError(e: any) {
+  const msg = String(e?.message || "");
+  if (!msg || /decoding failed|unable to decode|encodingerror|decode audio data/i.test(msg) || e?.name === "EncodingError")
+    return "This phone couldn't read the audio in this file. Try sharing it as an M4A or MP3, or import it from a computer.";
+  return msg;
 }

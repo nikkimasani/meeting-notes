@@ -11,6 +11,8 @@ const listeners = new Set<() => void>();
 let running = false;
 let timer: number | undefined;
 
+const held = new Set<string>();
+
 export const transcriber = {
   kick() {
     if (!running) void loop();
@@ -28,9 +30,16 @@ export const transcriber = {
     this.kick();
   },
   /** Called when capture/import has finished feeding pieces. */
+  /** While a file is still being read, more pieces are coming: don't call it finished. */
+  hold(meetingId: string) {
+    held.add(meetingId);
+  },
+  release(meetingId: string) {
+    held.delete(meetingId);
+  },
   async finishIfDone(meetingId: string) {
     const m = store.get(meetingId);
-    if (!m || m.status === "recording") return;
+    if (!m || m.status === "recording" || held.has(meetingId)) return;
     const pieces = await db.pieces(meetingId);
     if (pieces.some((p) => p.state === "pending")) return;
     const failed = pieces.filter((p) => p.state === "failed");

@@ -1,3 +1,4 @@
+import { decodeMp4Audio, readAudioTrack, topBoxes } from "./mp4audio";
 export const RATE = 16000;
 
 export function wavHeader(byteLength: number, rate = RATE) {
@@ -152,37 +153,73 @@ export async function decodeToPcm(
     ctx = new AudioContext();
   }
   const decode = (data: ArrayBuffer) => ctx.decodeAudioData(data);
+  try {
+    // MP4 / MOV / M4A that isn't one of our own fragmented recordings (e.g. a
+    // Teams or Zoom video): read just the audio track, a little at a time.
+    const boxes = await topBoxes(blob).catch(() => []);
+    const isMp4 = boxes.some((b) => b.type === "ftyp" || b.type === "moov");
+    if (isMp4 && !boxes.some((b) => b.type === "moof")) {
+      let produced = false;
+      try {
+        const track = await readAudioTrack(blob);
+        if (track) {
+          await decodeMp4Audio(blob, track, RATE, decode, async (pcm) => {
+            produced = true;
+            await onChunk(pcm);
+          }, onProgress);
+          onProgress?.(1);
+          return;
+        }
+      } catch (e) {
+        // Fall back to decoding the whole file only if nothing was sent yet and it is small enough.
+        if (produced || blob.size > 120 * 1024 * 1024) throw e;
+        try {
+          await decodeWhole(blob, decode, onChunk, onProgress);
+          return;
+        } catch {
+          throw e;
+        }
+      }
+    }
+    await decodeWhole(blob, decode, onChunk, onProgress);
+  } finally {
+    if ("close" in ctx) void (ctx as AudioContext).close();
+  }
+}
+
+async function decodeWhole(
+  blob: Blob,
+  decode: (data: ArrayBuffer) => Promise<AudioBuffer>,
+  onChunk: (pcm: Int16Array) => Promise<void> | void,
+  onProgress?: (fraction: number) => void,
+) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const fragments = splitFragmentedMp4(bytes);
   let decodedAny = false;
-  try {
-    if (fragments) {
-      for (let i = 0; i < fragments.length; i++) {
-        const { init, start, end } = fragments[i];
-        const piece = new Uint8Array(init.length + (end - start));
-        piece.set(init, 0);
-        piece.set(bytes.subarray(start, end), init.length);
-        zeroTfdt(piece, init.length);
-        try {
-          await onChunk(toMono16k(await decode(piece.buffer)));
-          decodedAny = true;
-        } catch {
-          /* skip a damaged fragment, e.g. the last one after a crash */
-        }
-        if (i % 12 === 0) onProgress?.(i / fragments.length);
+  if (fragments) {
+    for (let i = 0; i < fragments.length; i++) {
+      const { init, start, end } = fragments[i];
+      const piece = new Uint8Array(init.length + (end - start));
+      piece.set(init, 0);
+      piece.set(bytes.subarray(start, end), init.length);
+      zeroTfdt(piece, init.length);
+      try {
+        await onChunk(toMono16k(await decode(piece.buffer)));
+        decodedAny = true;
+      } catch {
+        /* skip a damaged fragment, e.g. the last one after a crash */
       }
-    } else {
-      const decoded = await decode(bytes.buffer.slice(0));
-      const pcm = toMono16k(decoded);
-      const step = RATE * 60;
-      for (let i = 0; i < pcm.length; i += step) {
-        await onChunk(pcm.subarray(i, Math.min(pcm.length, i + step)).slice());
-        onProgress?.(i / pcm.length);
-      }
-      decodedAny = pcm.length > 0;
+      if (i % 12 === 0) onProgress?.(i / fragments.length);
     }
-  } finally {
-    if ("close" in ctx) void (ctx as AudioContext).close();
+  } else {
+    const decoded = await decode(bytes.buffer.slice(0));
+    const pcm = toMono16k(decoded);
+    const step = RATE * 60;
+    for (let i = 0; i < pcm.length; i += step) {
+      await onChunk(pcm.subarray(i, Math.min(pcm.length, i + step)).slice());
+      onProgress?.(i / pcm.length);
+    }
+    decodedAny = pcm.length > 0;
   }
   if (!decodedAny) throw new Error("This file's audio could not be read on this device.");
   onProgress?.(1);

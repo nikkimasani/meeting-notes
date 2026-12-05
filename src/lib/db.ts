@@ -112,9 +112,9 @@ export const db = {
     return rows.sort((a, b) => a.index - b.index).map((r) => r.data);
   },
 
-  saveAudio: (key: string, data: ArrayBuffer, type: string) => put("audio", { key, data, type }),
+  saveAudio: (key: string, data: ArrayBuffer | Blob, type: string) => put("audio", { key, data, type }),
   async audio(key: string): Promise<Blob | null> {
-    const row = await get<{ data: ArrayBuffer; type: string }>("audio", key);
+    const row = await get<{ data: ArrayBuffer | Blob; type: string }>("audio", key);
     return row ? new Blob([row.data], { type: row.type }) : null;
   },
   async appendAudio(key: string, chunk: ArrayBuffer, type: string) {

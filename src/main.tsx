@@ -11,6 +11,7 @@ import { store, flushSaves, useLoaded } from "./lib/store";
 import { requestPersistence } from "./lib/db";
 import { migrateOldData } from "./lib/migrate";
 import { recoverInterruptedRecordings, recorder } from "./lib/recorder";
+import { resumeInterruptedImports } from "./lib/importer";
 import { transcriber } from "./lib/transcriber";
 import { botWatcher } from "./lib/bot";
 import { Toasts, go, toast, useRoute } from "./ui/kit";
@@ -72,6 +73,7 @@ function App() {
           toast(`Brought over ${migrated} meeting${migrated === 1 ? "" : "s"} from the previous version`);
         }
         await recoverInterruptedRecordings();
+        await resumeInterruptedImports();
         transcriber.kick();
         botWatcher.kick();
         void requestPersistence();
