@@ -21,12 +21,19 @@
     },
     "api/followup.js": {
       "maxDuration": 120
+    },
+    "api/jobs.js": {
+      "maxDuration": 300
     }
   },
   "crons": [
     {
       "path": "/api/transcription-jobs/process",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/jobs?cron=1",
+      "schedule": "* * * * *"
     }
   ]
 }

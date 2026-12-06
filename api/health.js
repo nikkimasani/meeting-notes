@@ -2,6 +2,8 @@ import { json } from './_lib/http.js';
 import { respond, NOTES_MODEL } from './_lib/openai.js';
 import { POST as notesPost } from './notes.js';
 import { POST as chatPost } from './chat.js';
+import { addPart, createJob, jobStatus, jobsConfigured, partPath, runJob, sealJob, signUpload, storagePut, storageRemove } from './_lib/recapp-jobs.js';
+import { db } from './_lib/supabase.js';
 
 // GET /api/health          -> configuration check
 // GET /api/health?deep=1   -> speaks a short sentence with TTS, transcribes it
@@ -46,6 +48,26 @@ export async function GET(request) {
         if (!r.ok) throw new Error(`${r.status}: ${data?.error?.message || 'failed'}`);
         transcript = transcript || data.text;
         return { text: data.text, segments: (data.segments || []).length };
+      });
+    }
+    if (jobsConfigured()) {
+      // Background transcription, end to end: upload a part, let the runner transcribe it, read it back.
+      await step('backgroundJob', async () => {
+        const id = `selftest-${Date.now().toString(36)}`;
+        try {
+          await signUpload(partPath(id, 0));
+          await createJob(id, 'en');
+          await storagePut(partPath(id, 0), new Uint8Array(audio.buf));
+          await addPart(id, 0, 0, 12);
+          await sealJob(id, 1);
+          const outcome = await runJob(id, { budgetMs: 60000, idleMs: 5000 });
+          const st = await jobStatus(id);
+          if (st.done !== 1) throw new Error(`runner ${outcome}: ${JSON.stringify(st.failed)}`);
+          return { outcome, segments: st.results[0].segments.length, speakers: [...new Set(st.results[0].segments.map(x => x.speaker))] };
+        } finally {
+          await storageRemove([partPath(id, 0), `recapp/${id}/ref-S1.wav`, `recapp/${id}/ref-S2.wav`]);
+          await db(`recapp_jobs?id=eq.${id}`, { method: 'DELETE' }).catch(() => {});
+        }
       });
     }
     delete audio.buf;
