@@ -79,9 +79,12 @@ export type Meeting = {
   language: string;
   marks?: number[]; // seconds tapped as "highlight this" while recording
   followup?: FollowUp;
+  /** Set when an import is being transcribed by the server. */
+  remoteJob?: { id: string; sealed?: boolean };
 };
 
-export type PieceState = "pending" | "done" | "failed";
+/** pending: to transcribe on the phone · uploading: going to the server · remote: the server is transcribing it */
+export type PieceState = "pending" | "uploading" | "remote" | "done" | "failed";
 
 /** A ~30 second slice of 16 kHz mono PCM waiting to be (or already) transcribed. */
 export type Piece = {

@@ -1,3 +1,4 @@
+import { remote } from "./remote";
 import { db } from "./db";
 import { newMeeting, store } from "./store";
 import { RATE, decodeToPcm, peaksOf } from "./audio";
@@ -26,6 +27,8 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
   let index = 0;
   let start = 0;
   const peaks: number[] = [];
+  // Transcribe on the server when it's available, so the phone can be locked after upload.
+  const onServer = await remote.begin(meetingId);
   // Resuming: parts already saved are kept; skip that much audio.
   let skip = 0;
   if (resume) {
@@ -44,9 +47,11 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
     }
     buf = [];
     len = 0;
-    await db.savePiece({ meetingId, index: index++, start, duration: data.length / RATE, state: "pending", attempts: 0 }, data);
+    const piece = { meetingId, index: index++, start, duration: data.length / RATE, state: onServer ? ("uploading" as const) : ("pending" as const), attempts: 0 };
+    await db.savePiece(piece, data);
     start += data.length / RATE;
-    transcriber.kick();
+    if (onServer) remote.enqueue(piece);
+    else transcriber.kick();
   };
   await decodeToPcm(
     blob,
@@ -69,6 +74,12 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
   );
   await flush();
   store.update(meetingId, { peaks, duration: start, hasPcm: true });
+  if (onServer) {
+    // Parts saved before a relaunch that never reached the server.
+    for (const p of await db.pieces(meetingId)) if (p.state === "uploading") remote.enqueue(p);
+    await remote.drain(meetingId);
+    await remote.seal(meetingId, index);
+  }
 }
 
 /** "Call with Lee, Sam-20261204_075639-Meeting Recording.mp4" → title + start time. */

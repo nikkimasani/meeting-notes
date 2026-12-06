@@ -7,6 +7,7 @@ import type { Piece, Segment } from "./types";
 
 type Ref = { id: string; dataUrl: string };
 const MAX_ATTEMPTS = 6;
+const AT_ONCE = 3; // parts transcribed at the same time
 const BACKOFF = [0, 3, 8, 20, 45, 90];
 const listeners = new Set<() => void>();
 let running = false;
@@ -17,6 +18,11 @@ const held = new Set<string>();
 export const transcriber = {
   kick() {
     if (!running) void loop();
+    else wake?.();
+  },
+  /** Something about the parts changed (uploads, server results): refresh progress. */
+  changed() {
+    emit();
   },
   onChange(fn: () => void) {
     listeners.add(fn);
@@ -42,7 +48,7 @@ export const transcriber = {
     const m = store.get(meetingId);
     if (!m || m.status === "recording" || held.has(meetingId)) return;
     const pieces = await db.pieces(meetingId);
-    if (pieces.some((p) => p.state === "pending")) return;
+    if (pieces.some((p) => p.state === "pending" || p.state === "uploading" || p.state === "remote")) return;
     const failed = pieces.filter((p) => p.state === "failed");
     if (failed.length) {
       store.update(meetingId, {
@@ -61,6 +67,21 @@ export const transcriber = {
 
 const emit = () => listeners.forEach((l) => l());
 
+const inFlight = new Set<string>();
+let wake: (() => void) | null = null;
+const pieceKey = (p: Piece) => `${p.meetingId}:${p.index}`;
+
+function sleep(ms: number) {
+  return new Promise<void>((r) => {
+    wake = () => {
+      wake = null;
+      window.clearTimeout(timer);
+      r();
+    };
+    timer = window.setTimeout(() => wake?.(), ms);
+  });
+}
+
 async function loop() {
   running = true;
   try {
@@ -69,19 +90,31 @@ async function loop() {
         await new Promise<void>((r) => window.addEventListener("online", () => r(), { once: true }));
         continue;
       }
-      const pending = await db.pendingPieces();
-      if (!pending.length) break;
+      const pending = (await db.pendingPieces()).filter((p) => !inFlight.has(pieceKey(p)));
+      if (!pending.length && !inFlight.size) break;
       const now = Date.now();
-      const ready = pending.find((p) => !p.notBefore || p.notBefore <= now);
-      if (!ready) {
-        const soonest = Math.min(...pending.map((p) => p.notBefore || now));
-        await new Promise((r) => {
-          timer = window.setTimeout(r, Math.max(500, soonest - now));
-        });
-        continue;
+      let started = 0;
+      for (const p of pending) {
+        if (inFlight.size >= AT_ONCE) break;
+        if (p.notBefore && p.notBefore > now) continue;
+        // Until a meeting has voice samples of its speakers, do its parts one at a time
+        // so every part can be matched to the same people.
+        const busySameMeeting = [...inFlight].some((k) => k.startsWith(p.meetingId + ":"));
+        if (busySameMeeting && !((await db.kv<Ref[]>("refs:" + p.meetingId)) || []).length) continue;
+        inFlight.add(pieceKey(p));
+        started++;
+        void processPiece(p)
+          .catch(() => {})
+          .finally(() => {
+            inFlight.delete(pieceKey(p));
+            emit();
+            wake?.();
+          });
       }
-      await processPiece(ready);
-      emit();
+      if (!started) {
+        const waitFor = pending.filter((p) => p.notBefore && p.notBefore > now).map((p) => p.notBefore! - now);
+        await sleep(inFlight.size ? 30000 : Math.max(500, Math.min(30000, ...(waitFor.length ? waitFor : [1000]))));
+      }
     }
   } finally {
     running = false;
@@ -160,6 +193,9 @@ async function processPiece(piece: Piece) {
     });
   }
 
+  // Claim the new speaker ids right away, so parts finishing at the same time can't reuse them.
+  store.update(piece.meetingId, (m) => ({ speakers: { ...speakers, ...m.speakers } }));
+
   // Save a short voice sample for each new speaker so later parts keep the same label.
   if (refs.length < 4 && labelMap.size) {
     const updated = [...refs];
@@ -178,7 +214,10 @@ async function processPiece(piece: Piece) {
         /* ignore */
       }
     }
-    await db.setKv("refs:" + piece.meetingId, updated);
+    // Another part may have saved samples meanwhile: keep both.
+    const latest = (await db.kv<Ref[]>("refs:" + piece.meetingId)) || [];
+    const merged = [...latest, ...updated.filter((r) => !latest.some((l) => l.id === r.id))].slice(0, 4);
+    await db.setKv("refs:" + piece.meetingId, merged);
   }
 
   store.update(piece.meetingId, (m) => ({
@@ -232,5 +271,51 @@ export async function pieceStats(meetingId: string) {
     done: pieces.filter((p) => p.state === "done").length,
     failed: pieces.filter((p) => p.state === "failed").length,
     pending: pieces.filter((p) => p.state === "pending").length,
+    uploading: pieces.filter((p) => p.state === "uploading").length,
+    remote: pieces.filter((p) => p.state === "remote").length,
   };
+}
+
+/** Adds lines the server transcribed for one part (times are already meeting-relative). */
+export function applyRemoteSegments(meetingId: string, piece: Piece, segs: { speaker: string; text: string; start: number; end: number }[]) {
+  const segments: Segment[] = segs
+    .filter((s) => String(s.text || "").trim())
+    .map((s) => ({ id: uid(), speaker: String(s.speaker || "S1"), text: String(s.text).trim(), start: round(Number(s.start) || 0), end: round(Number(s.end) || 0) }));
+  store.update(meetingId, (m) => {
+    const speakers = { ...m.speakers };
+    for (const s of segments) if (!speakers[s.speaker]) speakers[s.speaker] = `Speaker ${s.speaker.slice(1)}`;
+    return {
+      speakers,
+      segments: applyMarks(
+        mergeAdjacent([...m.segments.filter((x) => x.start < piece.start || x.start >= piece.start + piece.duration), ...segments]),
+        m.marks || [],
+      ),
+    };
+  });
+}
+
+/**
+ * Saves short voice samples of the speakers in a part the server transcribed,
+ * cut from the phone's own copy of the audio — so if a later part has to be
+ * transcribed on the phone, the same people keep the same labels.
+ */
+export async function seedRefsFromSegments(meetingId: string, piece: Piece, segs: { speaker: string; start: number; end: number }[]) {
+  const refs = (await db.kv<Ref[]>("refs:" + meetingId)) || [];
+  const missing = [...new Set(segs.map((s) => s.speaker))].filter((id) => !refs.some((r) => r.id === id));
+  if (refs.length >= 4 || !missing.length) return;
+  const pcm = await db.pcm(meetingId, piece.index);
+  if (!pcm) return;
+  const added: Ref[] = [];
+  for (const id of missing) {
+    if (refs.length + added.length >= 4) break;
+    const best = segs.filter((s) => s.speaker === id).sort((a, b) => b.end - b.start - (a.end - a.start))[0];
+    if (!best || best.end - best.start < 2) continue;
+    const from = Math.floor((best.start - piece.start) * RATE);
+    const to = Math.min(pcm.length, from + Math.floor(Math.min(8, best.end - best.start) * RATE));
+    if (from < 0 || to - from < 2 * RATE) continue;
+    added.push({ id, dataUrl: await wavDataUrl(pcm.slice(from, to)) });
+  }
+  if (!added.length) return;
+  const latest = (await db.kv<Ref[]>("refs:" + meetingId)) || [];
+  await db.setKv("refs:" + meetingId, [...latest, ...added.filter((a) => !latest.some((l) => l.id === a.id))].slice(0, 4));
 }

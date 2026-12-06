@@ -12,6 +12,7 @@ import { requestPersistence } from "./lib/db";
 import { migrateOldData } from "./lib/migrate";
 import { recoverInterruptedRecordings, recorder } from "./lib/recorder";
 import { resumeInterruptedImports } from "./lib/importer";
+import { remote } from "./lib/remote";
 import { transcriber } from "./lib/transcriber";
 import { botWatcher } from "./lib/bot";
 import { Toasts, go, toast, useRoute } from "./ui/kit";
@@ -74,6 +75,7 @@ function App() {
         }
         await recoverInterruptedRecordings();
         await resumeInterruptedImports();
+        await remote.resumeUploads();
         transcriber.kick();
         botWatcher.kick();
         void requestPersistence();

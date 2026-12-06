@@ -298,7 +298,7 @@ export function useTick(ms: number, on = true) {
   }, [ms, on]);
 }
 export function usePieceStats(m: Meeting | undefined) {
-  const [stats, setStats] = useState<{ total: number; done: number; failed: number; pending: number } | null>(null);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof pieceStats>> | null>(null);
   const active = !!m && (m.status === "processing" || m.status === "recording" || m.status === "error");
   useEffect(() => {
     if (!m || !active) return setStats(null);
@@ -322,11 +322,17 @@ export function useImportProgress(id: string | undefined) {
 export function statusText(m: Meeting, stats: ReturnType<typeof usePieceStats>, importing?: number) {
   if (m.status === "recording") return "Recording";
   if (m.status === "bot" && m.bot) return botLabel(m.bot).text;
-  if (importing !== undefined) return `Reading audio… ${Math.round(importing * 100)}%`;
+  const offline = navigator.onLine ? "" : " · waiting for connection";
+  if (importing !== undefined)
+    return m.remoteJob
+      ? `Reading and uploading… ${Math.round(importing * 100)}% · keep Recapp open${offline}`
+      : `Reading audio… ${Math.round(importing * 100)}%`;
+  if (m.status === "processing" && stats && stats.uploading)
+    return `Uploading · ${stats.total - stats.uploading} of ${stats.total} parts · keep Recapp open${offline}`;
+  if (m.status === "processing" && stats && stats.remote)
+    return `Transcribing on the server · ${stats.done} of ${stats.total} parts · safe to lock your phone`;
   if (m.status === "processing")
-    return stats && stats.total
-      ? `Transcribing · ${stats.done} of ${stats.total} parts${navigator.onLine ? "" : " · waiting for connection"}`
-      : "Transcribing…";
+    return stats && stats.total ? `Transcribing · ${stats.done} of ${stats.total} parts${offline}` : "Transcribing…";
   if (m.status === "needs_audio_processing") return "Ready to transcribe";
   if (m.status === "error") return "Needs attention";
   if (isGeneratingNotes(m.id)) return "Writing notes…";
