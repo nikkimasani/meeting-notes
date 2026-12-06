@@ -1,4 +1,4 @@
-import { json, options } from './_lib/http.js';
+import { corsHeaders, json, options } from './_lib/http.js';
 import { vexaConfigured, vexaCreate, vexaStatus, vexaStop, vexaAudio } from './_lib/vexa.js';
 
 // On-demand meeting notetaker via Recall.ai. A bot only joins when the app
@@ -99,7 +99,7 @@ export async function GET(request) {
       const audio = url.searchParams.get('audio');
       if (audio) {
         const res = await vexaAudio(audio);
-        return new Response(res.body, { headers: { 'content-type': res.headers.get('content-type') || 'audio/webm', 'cache-control': 'no-store' } });
+        return new Response(res.body, { headers: { ...corsHeaders(request), 'content-type': res.headers.get('content-type') || 'audio/webm', 'cache-control': 'no-store' } });
       }
       return json(request, await vexaStatus(id));
     }

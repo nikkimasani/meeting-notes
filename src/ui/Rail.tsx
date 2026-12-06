@@ -47,7 +47,7 @@ export function Rail({ route }: { route: Route }) {
           go("");
         }}
       >
-        <img src="/recapp-mark.png" alt="" />
+        <img src="recapp-mark.png" alt="" />
         <span>Recapp</span>
       </a>
       <div className="rail-record-slot">

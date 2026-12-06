@@ -2,8 +2,8 @@
   "name": "Recapp",
   "short_name": "Recapp",
   "description": "Turn meetings into transcripts, summaries, decisions, and action items.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#121210",
@@ -17,10 +17,10 @@
     {
       "name": "New meeting",
       "short_name": "New",
-      "url": "/?action=new",
+      "url": "./?action=new",
       "icons": [
         {
-          "src": "/recapp-icon-192.png",
+          "src": "recapp-icon-192.png",
           "sizes": "192x192",
           "type": "image/png"
         }
@@ -29,10 +29,10 @@
     {
       "name": "Search meetings",
       "short_name": "Search",
-      "url": "/?focus=search",
+      "url": "./?focus=search",
       "icons": [
         {
-          "src": "/recapp-icon-192.png",
+          "src": "recapp-icon-192.png",
           "sizes": "192x192",
           "type": "image/png"
         }
@@ -41,13 +41,13 @@
   ],
   "icons": [
     {
-      "src": "/recapp-icon-192.png",
+      "src": "recapp-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/recapp-icon-512.png",
+      "src": "recapp-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

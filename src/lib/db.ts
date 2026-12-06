@@ -75,6 +75,15 @@ export const db = {
   },
   meeting: (id: string) => get<Meeting>("meetings", id),
   saveMeeting: (m: Meeting) => put("meetings", m),
+  /** Removes a meeting's audio parts so it can be transcribed again from the start. */
+  async clearPieces(id: string) {
+    const d = await open();
+    const tx = d.transaction(["pcm", "pieces"], "readwrite");
+    const range = IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
+    tx.objectStore("pcm").delete(range);
+    tx.objectStore("pieces").delete(range);
+    await done(tx);
+  },
   async deleteMeeting(id: string) {
     const d = await open();
     const tx = d.transaction(["meetings", "pcm", "pieces", "audio", "kv"], "readwrite");

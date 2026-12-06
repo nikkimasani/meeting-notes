@@ -109,7 +109,7 @@ function App() {
   if (!loaded || !booted)
     return (
       <div className="boot">
-        <img src="/recapp-mark.png" alt="" />
+        <img src="recapp-mark.png" alt="" />
       </div>
     );
 
@@ -134,6 +134,12 @@ function App() {
 createRoot(document.getElementById("root")!).render(<App />);
 
 if ("serviceWorker" in navigator && location.hostname !== "localhost") {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 export { go };
+
+// Lets the toolbox know not to reload Recapp while it is recording, importing or transcribing.
+Object.defineProperty(window, "__appBusy", {
+  configurable: true,
+  get: () => recorder.snap.state !== "idle" || store.all().some((m) => m.status === "processing" || m.status === "recording"),
+});

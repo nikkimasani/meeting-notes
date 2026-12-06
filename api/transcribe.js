@@ -1,7 +1,8 @@
+import { corsHeaders } from './_lib/http.js';
 export async function POST(request) {
   const requestId = request.headers.get('x-client-request-id') || crypto.randomUUID();
   const startedAt = Date.now();
-  const respond = (body, status = 200) => json({ ...body, requestId }, status, requestId);
+  const respond = (body, status = 200) => json(request, { ...body, requestId }, status, requestId);
   const key = process.env.OPENAI_API_KEY;
   if (!key) return respond({ error: 'AI service is not configured.' }, 503);
   try {
@@ -57,8 +58,8 @@ export async function POST(request) {
     return respond({ error: error instanceof Error ? error.message : 'Transcription failed.' }, 500);
   }
 }
-export async function OPTIONS() {
-  return new Response(null, { status: 204, headers: corsHeaders() });
+export async function OPTIONS(request) {
+  return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 async function transcribe(audio, language, prompt, key, model, requestId) {
   const form = new FormData();
@@ -98,14 +99,6 @@ async function transcribe(audio, language, prompt, key, model, requestId) {
     return { ok: false, temporary: true, status: 502, data: null };
   }
 }
-function json(body, status = 200, requestId = '') {
-  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(), 'content-type': 'application/json', 'cache-control': 'no-store', 'x-transcription-request-id': requestId } });
-}
-function corsHeaders() {
-  return {
-    'access-control-allow-origin': 'https://meeting-notes-cloudflare.pages.dev',
-    'access-control-allow-methods': 'POST, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-client-request-id',
-    'access-control-expose-headers': 'x-transcription-request-id'
-  };
+function json(request, body, status = 200, requestId = '') {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(request), 'content-type': 'application/json', 'cache-control': 'no-store', 'x-transcription-request-id': requestId } });
 }

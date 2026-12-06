@@ -328,7 +328,7 @@ function StatusBanner({ m, status, stats }: { m: Meeting; status: string; stats:
         <span>{m.error || "Something went wrong."}</span>
         <button
           className="btn btn-ink btn-sm"
-          onClick={() => (m.hasPcm ? void transcriber.retry(m.id) : void processStoredAudio(m.id))}
+          onClick={() => (m.hasPcm ? void transcriber.retry(m.id) : void processStoredAudio(m.id, true))}
         >
           Retry
         </button>

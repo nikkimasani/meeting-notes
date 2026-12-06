@@ -1,6 +1,9 @@
 const ALLOWED_ORIGINS = new Set([
   'https://meeting-notes-cloudflare.pages.dev',
-  'https://meeting-notes-eta-ecru.vercel.app'
+  'https://meeting-notes-eta-ecru.vercel.app',
+  // Recapp served inside the toolbox at /recapp/
+  'https://nikkis-toolbox-cloudflare.pages.dev',
+  'https://toolbox-nine-eta.vercel.app'
 ]);
 
 export function corsHeaders(request) {
@@ -9,7 +12,7 @@ export function corsHeaders(request) {
     'access-control-allow-origin': ALLOWED_ORIGINS.has(origin) ? origin : 'https://meeting-notes-cloudflare.pages.dev',
     'access-control-allow-methods': 'GET, POST, OPTIONS',
     'access-control-allow-headers': 'authorization, content-type, idempotency-key, x-client-request-id',
-    'access-control-expose-headers': 'x-request-id',
+    'access-control-expose-headers': 'x-request-id, x-transcription-request-id',
     vary: 'Origin'
   };
 }

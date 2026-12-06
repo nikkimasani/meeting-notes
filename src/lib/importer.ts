@@ -20,12 +20,20 @@ const setProgress = (id: string, v: number | undefined) => {
 };
 
 /** Cuts decoded audio into 30 s pieces and queues them for transcription. */
-async function feedPieces(meetingId: string, blob: Blob) {
+async function feedPieces(meetingId: string, blob: Blob, resume = false) {
   let buf: Int16Array[] = [];
   let len = 0;
   let index = 0;
   let start = 0;
   const peaks: number[] = [];
+  // Resuming: parts already saved are kept; skip that much audio.
+  let skip = 0;
+  if (resume) {
+    const saved = (await db.pieces(meetingId)).sort((a, b) => a.index - b.index);
+    index = saved.length ? saved[saved.length - 1].index + 1 : 0;
+    start = saved.reduce((end, p) => Math.max(end, p.start + p.duration), 0);
+    skip = Math.round(start * RATE);
+  }
   const flush = async () => {
     if (!len) return;
     const data = new Int16Array(len);
@@ -45,6 +53,10 @@ async function feedPieces(meetingId: string, blob: Blob) {
     async (pcm) => {
       peaks.push(...peaksOf(pcm));
       let offset = 0;
+      if (skip > 0) {
+        offset = Math.min(skip, pcm.length);
+        skip -= offset;
+      }
       while (offset < pcm.length) {
         const take = Math.min(PIECE - len, pcm.length - offset);
         buf.push(pcm.subarray(offset, offset + take).slice());
@@ -105,7 +117,7 @@ export async function importFile(file: File) {
 }
 
 /** Transcribes audio that was imported or migrated but never processed. */
-export async function processStoredAudio(meetingId: string) {
+export async function processStoredAudio(meetingId: string, resume = false) {
   const m = store.get(meetingId);
   const file = m?.audioFiles[0];
   if (!m || !file) return;
@@ -114,16 +126,21 @@ export async function processStoredAudio(meetingId: string) {
     store.update(meetingId, { status: "error", error: "The audio for this meeting is no longer on this device." });
     return;
   }
-  store.update(meetingId, { status: "processing", error: undefined, segments: [] });
-  void runDecode(meetingId, blob);
+  if (resume) {
+    store.update(meetingId, { status: "processing", error: undefined });
+  } else {
+    await db.clearPieces(meetingId);
+    store.update(meetingId, { status: "processing", error: undefined, segments: [] });
+  }
+  void runDecode(meetingId, blob, resume);
 }
 
-async function runDecode(meetingId: string, blob: Blob) {
+async function runDecode(meetingId: string, blob: Blob, resume = false) {
   setProgress(meetingId, 0);
   transcriber.hold(meetingId);
   await db.setKv("importing:" + meetingId, true);
   try {
-    await feedPieces(meetingId, blob);
+    await feedPieces(meetingId, blob, resume);
     transcriber.release(meetingId);
     await db.setKv("importing:" + meetingId, null);
     await transcriber.finishIfDone(meetingId);
@@ -141,7 +158,7 @@ async function runDecode(meetingId: string, blob: Blob) {
 export async function resumeInterruptedImports() {
   for (const m of store.all().filter((x) => x.source === "import" && x.status === "processing")) {
     if (progress.has(m.id) || !(await db.kv("importing:" + m.id))) continue;
-    if (m.audioFiles[0]) void processStoredAudio(m.id);
+    if (m.audioFiles[0]) void processStoredAudio(m.id, true);
     else {
       await db.setKv("importing:" + m.id, null);
       store.update(m.id, { status: "error", error: "The import stopped before it finished. Import the file again and keep the app open until it's done." });

@@ -125,7 +125,7 @@ export function Home() {
     <div className="home">
       <header className="home-head">
         <div className="home-brand">
-          <img src="/recapp-mark.png" alt="" />
+          <img src="recapp-mark.png" alt="" />
           <span>Recapp</span>
         </div>
         <div className="home-tools">

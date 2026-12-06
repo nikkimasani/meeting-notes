@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { db } from "./db";
 import { store, uid } from "./store";
 import { RATE, wavBlob, wavDataUrl } from "./audio";
@@ -105,7 +106,7 @@ async function processPiece(piece: Piece) {
   }
   let data: any;
   try {
-    const res = await fetch("/api/transcribe", { method: "POST", body: form });
+    const res = await fetch(api("api/transcribe"), { method: "POST", body: form });
     data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), { status: res.status });
   } catch (e: any) {
