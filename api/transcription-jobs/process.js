@@ -33,7 +33,7 @@ async function processChunk(chunk, requestId) {
   try {
     const blob = await downloadObject(chunk.storage_path);
     const audio = new File([blob], `part-${chunk.sequence + 1}.wav`, { type: blob.type || 'audio/wav' });
-    const result = await transcribeAudio(audio, { language: chunk.language, requestId });
+    const result = await transcribeAudio(audio, { language: chunk.language, durationSeconds: chunk.duration_seconds, requestId });
     await db('rpc/complete_transcription_chunk', {
       method: 'POST',
       body: JSON.stringify({

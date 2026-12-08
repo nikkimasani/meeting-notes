@@ -3,6 +3,7 @@ import { respond, NOTES_MODEL } from './_lib/openai.js';
 import { POST as notesPost } from './notes.js';
 import { POST as chatPost } from './chat.js';
 import { addPart, createJob, jobStatus, jobsConfigured, partPath, runJob, sealJob, signUpload, storagePut, storageRemove } from './_lib/recapp-jobs.js';
+import { PLAIN_MODEL, speakerModel, transcribeWithModels } from './_lib/transcribe-core.js';
 import { db } from './_lib/supabase.js';
 
 // GET /api/health          -> configuration check
@@ -10,7 +11,7 @@ import { db } from './_lib/supabase.js';
 //                             with speaker labels, and summarizes it (≈ $0.002).
 export async function GET(request) {
   const key = process.env.OPENAI_API_KEY;
-  const out = { ok: !!key, configured: !!key, notesModel: NOTES_MODEL, notetaker: process.env.VEXA_API_KEY ? 'vexa' : process.env.RECALL_API_KEY ? 'recall' : 'not set up', checks: {} };
+  const out = { ok: !!key, configured: !!key, notesModel: NOTES_MODEL, speakerModel: speakerModel(), transcriptionModel: PLAIN_MODEL, notetaker: process.env.VEXA_API_KEY ? 'vexa' : process.env.RECALL_API_KEY ? 'recall' : 'not set up', checks: {} };
   if (!key || new URL(request.url).searchParams.get('deep') !== '1') return json(request, out, key ? 200 : 503);
   const step = async (name, fn) => {
     const t = Date.now();
@@ -36,18 +37,16 @@ export async function GET(request) {
   }
   let transcript = '';
   if (audio) {
-    for (const model of ['gpt-4o-transcribe-diarize', 'gpt-4o-transcribe']) {
+    const file = new File([audio.buf], 'test.wav', { type: 'audio/wav' });
+    for (const [mode, model] of [['fast', PLAIN_MODEL], ['diarize', out.speakerModel]]) {
+      if (!model) continue;
       await step(model, async () => {
-        const form = new FormData();
-        form.append('file', new File([audio.buf], 'test.wav', { type: 'audio/wav' }));
-        form.append('model', model);
-        form.append('response_format', model.endsWith('diarize') ? 'diarized_json' : 'json');
-        if (model.endsWith('diarize')) form.append('chunking_strategy', 'auto');
-        const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
-        const data = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(`${r.status}: ${data?.error?.message || 'failed'}`);
-        transcript = transcript || data.text;
-        return { text: data.text, segments: (data.segments || []).length };
+        const result = await transcribeWithModels(file, { key, mode, timeoutMs: 15000 });
+        if (!result.text || result.model !== model || (mode === 'diarize' && !result.segments.length)) {
+          throw new Error(`Expected ${model}, received ${result.model} with ${result.segments.length} labeled segments.`);
+        }
+        transcript ||= result.text;
+        return { text: result.text, segments: result.segments.length };
       });
     }
     if (jobsConfigured()) {
