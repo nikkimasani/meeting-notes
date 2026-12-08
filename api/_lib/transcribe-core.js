@@ -1,8 +1,14 @@
-// One place that talks to the OpenAI transcription API, used by /api/transcribe
-// (parts sent by the app) and by the background job runner.
+// Shared by synchronous transcription and both background job runners.
+import { DEEPGRAM_MODEL, transcribeWithDeepgram } from './deepgram.js';
 
-const DIARIZE = { name: 'gpt-4o-transcribe-diarize', format: 'diarized_json', chunking: true, knownNames: [], knownRefs: [] };
-const PLAIN = { name: 'gpt-4o-transcribe', format: 'json', chunking: false };
+const LEGACY_MODEL = 'gpt-4o-transcribe-diarize';
+const LEGACY_SHUTDOWN = Date.parse('2027-02-26T00:00:00Z');
+export const PLAIN_MODEL = 'gpt-transcribe';
+
+export function speakerModel() {
+  if (process.env.DEEPGRAM_API_KEY) return DEEPGRAM_MODEL;
+  return Date.now() < LEGACY_SHUTDOWN ? LEGACY_MODEL : null;
+}
 
 export function cleanRefs(names, refs) {
   if (!Array.isArray(names) || !Array.isArray(refs) || names.length !== refs.length) return { names: [], refs: [] };
@@ -11,55 +17,77 @@ export function cleanRefs(names, refs) {
   return r.length === n.length ? { names: n, refs: r } : { names: [], refs: [] };
 }
 
-/** Tries speaker-labelled transcription (with voice samples), then without, then plain. */
-export async function transcribeWithModels(audio, { key, language, prompt = '', knownNames = [], knownRefs = [], mode = 'diarize', requestId = '' }) {
-  const models = mode === 'fast'
-    ? [PLAIN]
-    : knownNames.length
-      ? [{ ...DIARIZE, knownNames, knownRefs }, DIARIZE, PLAIN]
-      : [DIARIZE, PLAIN];
-  let lastError = '';
-  let result;
-  for (const model of models) {
-    result = await attempt(audio, language, prompt, key, model, requestId);
-    if (result.ok) break;
-    lastError = result.data?.error?.message || lastError;
-    if (result.status === 401 || result.status === 403) throw Object.assign(new Error(lastError || 'The AI key was rejected.'), { status: result.status });
+export async function transcribeWithModels(audio, {
+  key, language, prompt = '', knownNames = [], knownRefs = [], mode = 'diarize', requestId = '', timeoutMs = 120000
+}) {
+  const diarizer = mode === 'fast' ? null : speakerModel();
+  if (diarizer === DEEPGRAM_MODEL) {
+    try {
+      return await transcribeWithDeepgram(audio, {
+        key: process.env.DEEPGRAM_API_KEY, language, knownNames, knownRefs, timeoutMs: Math.min(timeoutMs, 45000)
+      });
+    } catch (error) {
+      logFailure(requestId, diarizer, error.status || 0);
+    }
   }
-  if (!result?.ok) throw Object.assign(new Error(lastError || 'The transcription service is temporarily unavailable. Your recording is safe; please try again shortly.'), { status: result?.status && result.status !== 200 ? result.status : 502 });
-  const data = result.data;
-  const segments = Array.isArray(data.segments) ? data.segments.filter(s => s && s.text).map(s => ({
-    speaker: String(s.speaker || 'Speaker'), text: String(s.text).trim(), start: Number(s.start) || 0, end: Number(s.end) || 0
-  })) : [];
-  return { segments, text: data.text || '', duration: Number(data.duration) || 0 };
+
+  const legacy = diarizer === LEGACY_MODEL;
+  const attempts = legacy && knownNames.length ? [LEGACY_MODEL, LEGACY_MODEL, PLAIN_MODEL]
+    : legacy ? [LEGACY_MODEL, PLAIN_MODEL] : [PLAIN_MODEL];
+  let lastError;
+  for (const [index, model] of attempts.entries()) {
+    const withReferences = model === LEGACY_MODEL && index === 0;
+    try {
+      return await transcribeWithOpenAI(audio, {
+        key, language, prompt, model, requestId, timeoutMs,
+        knownNames: withReferences ? knownNames : [], knownRefs: withReferences ? knownRefs : []
+      });
+    } catch (error) {
+      lastError = error;
+      if (error.status === 401 || error.status === 403) throw error;
+    }
+  }
+  throw lastError;
 }
 
-async function attempt(audio, language, prompt, key, model, requestId) {
+async function transcribeWithOpenAI(audio, { key, language, prompt, model, requestId, timeoutMs, knownNames, knownRefs }) {
+  const diarize = model === LEGACY_MODEL;
   const form = new FormData();
   form.append('file', audio, audio.name || 'meeting.wav');
-  form.append('model', model.name);
-  form.append('response_format', model.format);
-  if (model.chunking) form.append('chunking_strategy', 'auto');
-  if (language && language !== 'auto') form.append('language', language);
-  if (prompt && !model.chunking) form.append('prompt', prompt);
-  (model.knownNames || []).forEach((name, i) => {
+  form.append('model', model);
+  form.append('response_format', diarize ? 'diarized_json' : 'json');
+  if (diarize) form.append('chunking_strategy', 'auto');
+  if (language && language !== 'auto') form.append(diarize ? 'language' : 'languages[]', language);
+  if (prompt && !diarize) form.append('prompt', prompt);
+  knownNames.forEach((name, index) => {
     form.append('known_speaker_names[]', name);
-    form.append('known_speaker_references[]', model.knownRefs[i]);
+    form.append('known_speaker_references[]', knownRefs[index]);
   });
+  let response;
   try {
-    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(120000)
+    response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(timeoutMs)
     });
-    const raw = await response.text();
-    let data;
-    try { data = JSON.parse(raw); } catch { data = null; }
-    if (!response.ok || data === null) console.warn(JSON.stringify({
-      event: 'transcription_attempt_failed', requestId, model: model.name, status: response.status,
-      upstreamRequestId: response.headers.get('x-request-id') || ''
-    }));
-    return { ok: response.ok && data !== null, status: response.status, data };
-  } catch (error) {
-    console.warn(JSON.stringify({ event: 'transcription_attempt_failed', requestId, model: model.name, status: 0, error: error instanceof Error ? error.name : String(error) }));
-    return { ok: false, status: 502, data: null };
+  } catch {
+    logFailure(requestId, model, 0);
+    throw transcriptionError(502);
   }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.text !== 'string') {
+    logFailure(requestId, model, response.status, response.headers.get('x-request-id') || '');
+    throw transcriptionError(response.ok ? 502 : response.status, data?.error?.message);
+  }
+  const segments = Array.isArray(data.segments) ? data.segments.filter(s => s?.text).map(s => ({
+    speaker: String(s.speaker || 'Speaker'), text: String(s.text).trim(), start: Number(s.start) || 0, end: Number(s.end) || 0
+  })) : [];
+  return { model, segments, text: data.text, duration: Number(data.duration ?? data.usage?.seconds) || 0 };
+}
+
+function transcriptionError(status, message) {
+  const retryable = [408, 409, 429].includes(status) || status >= 500;
+  return Object.assign(new Error(message || 'The transcription service is temporarily unavailable. Your recording is safe. Please try again shortly.'), { status, retryable });
+}
+
+function logFailure(requestId, model, status, upstreamRequestId = '') {
+  console.warn(JSON.stringify({ event: 'transcription_attempt_failed', requestId, model, status, upstreamRequestId }));
 }

@@ -42,7 +42,7 @@ function matches(row, params) {
 }
 
 globalThis.fetch = async (input, init = {}) => {
-  const url = new URL(typeof input === 'string' ? input : input.url);
+  const url = new URL(input instanceof Request ? input.url : input);
   const method = init.method || 'GET';
   const ok = (data, status = 200) => new Response(data === undefined ? '' : JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
   if (url.host === 'api.openai.com') {
@@ -121,4 +121,76 @@ test('a second runner backs off while one is working', async () => {
 test('sliceWav cuts the right number of samples', () => {
   const clip = J.sliceWav(wav(10), 2, 5);
   assert.equal(clip.length, 44 + 3 * 16000 * 2);
+});
+
+test('Deepgram keeps speaker IDs across chunks and excludes reference audio', async t => {
+  t.mock.method(Date, 'now', () => new Date('2027-02-27T00:00:00Z').getTime());
+  process.env.DEEPGRAM_API_KEY = 'dg-test';
+  t.after(() => { delete process.env.DEEPGRAM_API_KEY; });
+  const supabaseFetch = globalThis.fetch;
+  const lengths = [];
+  const word = (speaker, text, start, end) => ({ speaker, punctuated_word: text, start, end });
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.host === 'supa.test') return supabaseFetch(input, init);
+    assert.equal(url.host, 'api.deepgram.com');
+    assert.equal(url.searchParams.get('diarize_model'), 'latest');
+    assert.equal(url.searchParams.get('language_hint'), 'en');
+    assert.equal(url.searchParams.get('mip_opt_out'), 'true');
+    assert.equal(init.headers.Authorization, 'Token dg-test');
+    const body = Buffer.from(await init.body.arrayBuffer());
+    const duration = body.readUInt32LE(40) / 32000;
+    lengths.push(duration);
+    const words = duration === 30
+      ? [word(0, 'Alex first.', 0, 6), word(1, 'Bea first.', 8, 14)]
+      : [
+        word(8, 'Reference Alex.', 0, 6),
+        word(3, 'Reference Bea.', 6.75, 12.75),
+        word(3, 'Bea returns.', 13.5, 19.5),
+        word(9, 'Cam joins.', 21.5, 27.5),
+        word(8, 'Alex returns.', 29.5, 35.5)
+      ];
+    return Response.json({ metadata: { duration }, results: { channels: [{ alternatives: [{ words }] }] } });
+  });
+
+  const id = 'job-deepgram';
+  await J.createJob(id, 'en');
+  for (let index = 0; index < 2; index++) {
+    files.set(J.partPath(id, index), wav(30));
+    await J.addPart(id, index, index * 30, 30);
+  }
+  await J.sealJob(id, 2);
+  assert.equal(await J.runJob(id), 'done');
+  assert.deepEqual(lengths, [30, 43.5]);
+  assert.deepEqual((await J.jobStatus(id)).results[1].segments, [
+    { speaker: 'S2', text: 'Bea returns.', start: 30, end: 36 },
+    { speaker: 'S3', text: 'Cam joins.', start: 38, end: 44 },
+    { speaker: 'S1', text: 'Alex returns.', start: 46, end: 52 }
+  ]);
+});
+
+test('gpt-transcribe supplies text when speaker transcription is unavailable', async t => {
+  t.mock.method(Date, 'now', () => new Date('2027-02-27T00:00:00Z').getTime());
+  const { transcribeWithModels } = await import('../api/_lib/transcribe-core.js');
+  const filesSent = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.host === 'api.deepgram.com') return new Response(null, { status: 503 });
+    const form = init.body;
+    assert.equal(form.get('model'), 'gpt-transcribe');
+    assert.equal(form.get('response_format'), 'json');
+    assert.deepEqual(form.getAll('languages[]'), ['es']);
+    assert.equal(form.has('known_speaker_references[]'), false);
+    assert.equal(form.get('prompt'), 'Project Atlas');
+    filesSent.push(form.get('file').size);
+    return Response.json({ text: 'Informe del proyecto.', usage: { type: 'duration', seconds: 30 } });
+  });
+  const audio = new File([wav(30)], 'meeting.wav', { type: 'audio/wav' });
+  const options = { key: 'sk-test', language: 'es', prompt: 'Project Atlas' };
+  const expected = { model: 'gpt-transcribe', text: 'Informe del proyecto.', segments: [], duration: 30 };
+  assert.deepEqual(await transcribeWithModels(audio, options), expected);
+  process.env.DEEPGRAM_API_KEY = 'dg-test';
+  t.after(() => { delete process.env.DEEPGRAM_API_KEY; });
+  assert.deepEqual(await transcribeWithModels(audio, options), expected);
+  assert.deepEqual(filesSent, [audio.size, audio.size]);
 });

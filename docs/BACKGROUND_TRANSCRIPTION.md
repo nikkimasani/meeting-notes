@@ -50,6 +50,21 @@ The same idempotency key always returns the original job, so network retries can
 
 - Inspect structured Vercel events `transcription_chunk_completed`, `transcription_chunk_failed`, and `transcription_worker_failed` using the returned request id.
 - Four chunks are processed per worker invocation to stay within the function duration budget.
-- Chunks retry at most four times; non-retryable OpenAI errors fail immediately.
-- Usage cost is an estimate derived from audio duration and the successful model. Confirm invoices in the OpenAI usage dashboard.
+- Chunks retry at most four times; non-retryable transcription errors fail immediately.
+- Usage cost is an estimate derived from audio duration and the successful model. Confirm charges in the provider's usage dashboard.
 - Add a Supabase Storage lifecycle rule after choosing a retention period. Do not delete chunks until the job is complete and the retained original recording has been verified.
+
+## Speaker model migration
+
+Both Recapp deployments use the Vercel transcription API. Set the server-side
+`DEEPGRAM_API_KEY` in the Vercel preview environment to try Deepgram Nova-3
+for speaker labeling. This sends meeting audio and the short reference clips
+from each meeting to Deepgram with model improvement opted out. With no key,
+the backend uses OpenAI's existing speaker model until February 26, 2027.
+After that date, or if Deepgram fails, `gpt-transcribe` still provides text.
+
+On the preview URL, check `/api/health?deep=1` for passing `gpt-transcribe`
+and `deepgram-nova-3` checks. Import a recording with two speakers who return
+in later chunks and compare the labels and timestamps against playback. Repeat
+with a live recording before enabling the key in production and redeploying.
+The Cloudflare app uses the Vercel backend and needs no separate key.
