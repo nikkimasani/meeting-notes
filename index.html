@@ -13,6 +13,37 @@
 <link rel="icon" type="image/png" href="recapp-icon-192.png">
 <link rel="apple-touch-icon" href="recapp-apple-touch.png">
 <title>Recapp</title>
+<script>
+/* If Recapp hasn't started after 10 s, show why instead of a blank page. */
+(function () {
+  var errs = [];
+  addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t !== window && (t.src || t.href)) errs.push('Could not load ' + String(t.src || t.href).split('/').pop());
+    else errs.push(String(e.message || 'Script error'));
+  }, true);
+  addEventListener('unhandledrejection', function (e) { errs.push(String((e.reason && e.reason.message) || e.reason)); });
+  setTimeout(function () {
+    if (window.__recappStarted) return;
+    var box = document.createElement('div');
+    box.setAttribute('style', 'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;text-align:center;background:#121210;color:#f3f0e8;font:15px/1.45 -apple-system,system-ui,sans-serif');
+    box.innerHTML = '<b style="font-size:20px">Recapp didn\u2019t start</b>' +
+      '<p style="max-width:340px;color:#bdb8aa;margin:0">Your meetings are safe. Try again, or reset the app\u2019s saved files (this keeps your meetings).</p>' +
+      '<button id="rc-retry" style="font:inherit;font-weight:600;padding:11px 20px;border-radius:999px;border:0;background:#e2ff3d;color:#161513">Try again</button>' +
+      '<button id="rc-reset" style="font:inherit;padding:10px 18px;border-radius:999px;border:1px solid #4a473f;background:none;color:#f3f0e8">Reset app files and reload</button>' +
+      '<small style="max-width:340px;color:#8a8577;word-break:break-word">' + (errs.length ? errs.slice(0, 3).join(' \u00b7 ').replace(/</g, '&lt;') : 'Still waiting for storage to open.') + '</small>';
+    document.body.appendChild(box);
+    document.getElementById('rc-retry').onclick = function () { location.reload(); };
+    document.getElementById('rc-reset').onclick = function () {
+      var jobs = [];
+      if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.scope.indexOf(location.origin + location.pathname.replace(/[^/]*$/, '')) === 0 ? r.unregister() : null; })); }));
+      if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('recapp') === 0; }).map(function (k) { return caches.delete(k); })); }));
+      Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+    };
+  }, 10000);
+})();
+</script>
+
 </head>
 <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

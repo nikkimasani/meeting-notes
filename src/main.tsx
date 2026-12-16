@@ -60,11 +60,23 @@ function App() {
   const loaded = useLoaded();
   const route = useRoute();
   const [booted, setBooted] = useState(false);
+  const [bootError, setBootError] = useState("");
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     (async () => {
       try {
         await store.load();
+      } catch (e: any) {
+        setBootError(e?.message || String(e));
+        return;
+      }
+      setBooted(true);
+      try {
         const migrated = await migrateOldData().catch((e) => {
           console.error("migration failed", e);
           return 0;
@@ -80,9 +92,7 @@ function App() {
         botWatcher.kick();
         void requestPersistence();
       } catch (e: any) {
-        toast("Storage could not be opened: " + (e?.message || e), "error");
-      } finally {
-        setBooted(true);
+        console.error("startup step failed", e);
       }
     })();
     const onHide = () => (document.visibilityState === "hidden" ? flushSaves() : botWatcher.kick());
@@ -108,12 +118,25 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
+  if (bootError)
+    return (
+      <div className="boot boot-error">
+        <img src="recapp-mark.png" alt="" />
+        <b>Recapp couldn't open its storage</b>
+        <p>{bootError}</p>
+        <button className="btn btn-ink" onClick={() => location.reload()}>
+          Try again
+        </button>
+      </div>
+    );
   if (!loaded || !booted)
     return (
       <div className="boot">
         <img src="recapp-mark.png" alt="" />
+        {slow && <p className="boot-note">Opening your meetings…</p>}
       </div>
     );
+  (window as { __recappStarted?: boolean }).__recappStarted = true;
 
   return (
     <div className={`shell route-${route.name}`}>

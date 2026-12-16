@@ -925,3 +925,9 @@ mark { background: var(--hl); color: var(--hl-ink); border-radius: 2px; }
 }
 .home-grid .sec, .home-grid .filters { min-width: 0; max-width: 100%; }
 @media (min-width: 861px) { .rail-record-slot .rail-record { width: 100%; } }
+
+.boot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.boot-note { color: var(--ink-3); font-size: 14px; }
+.boot-error { padding: 24px; text-align: center; }
+.boot-error b { font: 700 20px/1.2 var(--display); }
+.boot-error p { max-width: 360px; color: var(--ink-2); font-size: 14.5px; }

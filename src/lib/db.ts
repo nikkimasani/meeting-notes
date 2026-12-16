@@ -10,7 +10,28 @@ let opening: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
   if (opening) return opening;
   opening = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, VERSION);
+    let settled = false;
+    const fail = (e: Error) => {
+      if (settled) return;
+      settled = true;
+      opening = null;
+      reject(e);
+    };
+    // Safari can leave an open request pending forever (another Recapp tab holding an
+    // older connection, or storage unavailable in this context). Don't wait forever.
+    const timer = setTimeout(() => fail(new Error("Storage didn't open. Close other Recapp tabs and try again.")), 8000);
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(DB_NAME, VERSION);
+    } catch (e: any) {
+      clearTimeout(timer);
+      return fail(new Error("This browser blocked Recapp's storage: " + (e?.message || e)));
+    }
+    req.onblocked = () => console.warn("Recapp storage is waiting for another tab to close");
+    req.onerror = () => {
+      clearTimeout(timer);
+      fail(new Error("Storage could not be opened: " + (req.error?.message || "unknown error")));
+    };
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains("meetings")) db.createObjectStore("meetings", { keyPath: "id" });
@@ -27,14 +48,16 @@ function open(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
     };
     req.onsuccess = () => {
+      clearTimeout(timer);
       const db = req.result;
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        db.close();
+        opening = null;
+      };
       db.onclose = () => (opening = null);
+      if (settled) return db.close();
+      settled = true;
       resolve(db);
-    };
-    req.onerror = () => {
-      opening = null;
-      reject(req.error || new Error("Storage is unavailable."));
     };
   });
   return opening;
