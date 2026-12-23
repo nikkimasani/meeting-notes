@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { wavBlob } from "./audio";
+
 import { speakerName, stamp, transcriptText } from "./ai";
 import type { Meeting } from "./types";
 
@@ -266,16 +266,16 @@ export async function audioFiles(m: Meeting): Promise<{ name: string; blob: Blob
     if (blob?.size) out.push({ name: f.name, blob });
   }
   if (!out.length && m.hasPcm) {
-    const parts = await db.allPcm(m.id);
-    if (parts.length) out.push({ name: "recording.wav", blob: wavBlob(parts) });
+    const blob = await db.pcmBlob(m.id);
+    if (blob) out.push({ name: "recording.wav", blob });
   }
   return out;
 }
 /** Best single audio track for playback (exactly aligned with the transcript). */
-export async function playbackBlob(m: Meeting): Promise<Blob | null> {
+export async function playbackBlob(m: Meeting, signal?: AbortSignal): Promise<Blob | null> {
   if (m.hasPcm) {
-    const parts = await db.allPcm(m.id);
-    if (parts.length) return wavBlob(parts);
+    const blob = await db.pcmBlob(m.id, signal);
+    if (blob || signal?.aborted) return blob;
   }
   const f = m.audioFiles[0];
   if (!f) return null;

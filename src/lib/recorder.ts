@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { store } from "./store";
-import { RATE, peaksOf } from "./audio";
+import { Waveform } from "./peaks";
+import { RATE } from "./audio";
 import { transcriber } from "./transcriber";
 import type { Meeting, Piece } from "./types";
 
@@ -52,6 +53,10 @@ class Recorder {
   private noiseFloor = 0.01;
   private frameAcc = new Float32Array(FRAME);
   private frameN = 0;
+  private waveform = new Waveform();
+  private writes = Promise.resolve();
+  private archiveWrites = Promise.resolve();
+  private storageFailure = "";
   private peakBuf: number[] = [];
   private lastCheckpoint = 0;
   private lastPeaksPush = 0;
@@ -81,8 +86,12 @@ class Recorder {
     this.silenceRun = 0;
     this.peakBuf = [];
     this.mrPart = 0;
-    await store.add(meeting);
+    this.waveform = new Waveform();
+    this.storageFailure = "";
+    this.frameN = 0;
+    this.noiseFloor = 0.01;
     try {
+      await store.add(meeting);
       await this.openInput(meeting.id);
       this.set({ state: "recording" });
       void this.lockScreen();
@@ -91,7 +100,7 @@ class Recorder {
       this.tick = window.setInterval(() => this.onTick(), 250);
     } catch (e: any) {
       this.teardown();
-      await store.remove(meeting.id);
+      await store.remove(meeting.id).catch(() => {});
       this.set({ state: "idle", meetingId: null, error: friendlyMicError(e) });
       throw new Error(friendlyMicError(e));
     }
@@ -143,8 +152,10 @@ class Recorder {
       const ext = type.includes("mp4") ? "m4a" : "webm";
       const name = this.mrPart ? `recording-part-${this.mrPart + 1}.${ext}` : `recording.${ext}`;
       store.update(meetingId, (m) => ({ audioFiles: [...m.audioFiles, { name, type: type.split(";")[0], key }] }));
-      mr.ondataavailable = async (e) => {
-        if (e.data.size) await db.appendAudio(key, await e.data.arrayBuffer(), type.split(";")[0]);
+      mr.ondataavailable = (e) => {
+        if (e.data.size) this.archiveWrites = this.archiveWrites
+          .then(async () => db.appendAudio(key, await e.data.arrayBuffer(), type.split(";")[0]))
+          .catch(() => this.set({ error: "Backup audio write failed. Check device storage." }));
       };
       mr.start(5000);
       this.mr = mr;
@@ -196,7 +207,7 @@ class Recorder {
     this.snap.level = Math.min(1, Math.sqrt(sumSq / out.length) * 6);
     this.parts.push(pcm);
     this.pieceLen += pcm.length;
-    for (const p of peaksOf(pcm)) this.peakBuf.push(p);
+    this.waveform.append(pcm, this.peakBuf);
 
     if ((this.pieceLen >= MIN_PIECE && this.silenceRun >= SILENCE_CUT) || this.pieceLen >= MAX_PIECE) {
       void this.commitPiece();
@@ -219,7 +230,7 @@ class Recorder {
     const id = this.snap.meetingId;
     if (!id || (!force && this.pieceLen < RATE * 0.5)) return;
     const data = this.takePiece();
-    if (data.length < RATE * 0.5) return;
+    if (!data.length) return;
     const piece: Piece = {
       meetingId: id,
       index: this.pieceIndex++,
@@ -229,10 +240,15 @@ class Recorder {
       attempts: 0,
     };
     this.committed += data.length;
-    await db.savePiece(piece, data);
-    await db.setKv("partial:" + id, null);
-    store.update(id, { duration: this.committed / RATE });
-    transcriber.kick();
+    this.writes = this.writes.then(async () => {
+      await db.savePiece(piece, data, true);
+      store.update(id, { duration: piece.start + piece.duration });
+      transcriber.kick();
+    }).catch(() => {
+      this.storageFailure = "Audio could not be saved. Check storage and export the available audio. Parts may be missing.";
+      if (this.snap.state === "recording") this.pause();
+      this.set({ error: this.storageFailure });
+    });
   }
 
   private onTick() {
@@ -263,7 +279,10 @@ class Recorder {
       data.set(p, o);
       o += p.length;
     }
-    await db.setKv("partial:" + id, { index: this.pieceIndex, start: this.committed / RATE, data: data.buffer });
+    if (!data.length) return;
+    const snapshot = { index: this.pieceIndex, start: this.committed / RATE, data: data.buffer };
+    this.writes = this.writes.then(() => db.setKv("partial:" + id, snapshot))
+      .catch(() => this.set({ error: "Checkpoint failed. Check available storage." }));
   }
 
   pause() {
@@ -296,6 +315,8 @@ class Recorder {
     if (!id || this.snap.state === "stopping") return;
     this.set({ state: "stopping" });
     await this.commitPiece(true);
+    await this.writes;
+    this.waveform.flush(this.peakBuf);
     if (this.peakBuf.length) {
       const fresh = this.peakBuf;
       this.peakBuf = [];
@@ -313,10 +334,11 @@ class Recorder {
       setTimeout(resolve, 2500);
     });
     this.teardown();
-    await db.setKv("partial:" + id, null);
+    await this.archiveWrites;
     const duration = this.committed / RATE;
     store.update(id, { status: duration > 0.5 ? "processing" : "ready", duration });
-    if (duration <= 0.5) store.update(id, { notesError: "The recording was too short." });
+    if (this.storageFailure) store.update(id, { status: "error", error: this.storageFailure });
+    else if (duration <= 0.5) store.update(id, { notesError: "The recording was too short." });
     this.set({ state: "idle", meetingId: null, elapsed: 0, level: 0 });
     transcriber.kick();
     void transcriber.finishIfDone(id);
@@ -413,9 +435,10 @@ export async function recoverInterruptedRecordings() {
     if (partial?.data?.byteLength) {
       const data = new Int16Array(partial.data);
       const existing = await db.pieces(m.id);
-      const index = Math.max(partial.index, ...existing.map((p) => p.index + 1), 0);
+      const index = partial.index;
       const start = existing.reduce((end, p) => Math.max(end, p.start + p.duration), partial.start);
-      await db.savePiece({ meetingId: m.id, index, start, duration: data.length / RATE, state: "pending", attempts: 0 }, data);
+      if (!existing.some(p => p.index === index))
+        await db.savePiece({ meetingId: m.id, index, start, duration: data.length / RATE, state: "pending", attempts: 0 }, data, true);
       await db.setKv("partial:" + m.id, null);
     }
     const pieces = await db.pieces(m.id);

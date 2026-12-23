@@ -75,7 +75,7 @@ function Setup({ starting, error }: { starting: boolean; error: string }) {
         <button className="btn btn-rec btn-xl" disabled={!consent || starting} onClick={start}>
           <i className="rec-dot" /> {starting ? "Starting…" : "Start recording"}
         </button>
-        <p className="fine">Tip: keep the screen on and the app open while recording. Your phone won't sleep while this screen is up.</p>
+        <p className="fine">Tip: keep the screen on and the app open while recording. Locking your phone or switching apps can interrupt the microphone.</p>
         <button className="bot-entry" onClick={() => setBotOpen(true)}>
           <Bot />
           <span>

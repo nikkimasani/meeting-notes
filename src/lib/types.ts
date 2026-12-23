@@ -55,6 +55,7 @@ export type BotInfo = {
 };
 
 export type Meeting = {
+  legacyId?: string;
   id: string;
   title: string;
   titleIsAuto: boolean;

@@ -17,6 +17,7 @@ const UPLOADS_AT_ONCE = 3;
 
 async function post(body: Record<string, unknown>) {
   const res = await fetch(api("api/jobs"), {
+    signal: AbortSignal.timeout(30000),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -50,7 +51,10 @@ function pump() {
   while (running < UPLOADS_AT_ONCE && queue.length) {
     const piece = queue.shift()!;
     running++;
-    void uploadOne(piece).finally(() => {
+    void uploadOne(piece).catch(async () => {
+      await db.updatePiece({...piece, state:"pending"});
+      transcriber.kick();
+    }).finally(() => {
       running--;
       queued.delete(key(piece));
       settle(piece.meetingId);
@@ -74,7 +78,7 @@ async function uploadOne(piece: Piece) {
     try {
       if (!navigator.onLine) await new Promise<void>((r) => window.addEventListener("online", () => r(), { once: true }));
       const { url } = await post({ action: "part-url", id: job, idx: piece.index });
-      const put = await fetch(url, { method: "PUT", headers: { "content-type": "audio/wav", "x-upsert": "true" }, body });
+      const put = await fetch(url, { signal: AbortSignal.timeout(60000), method: "PUT", headers: { "content-type": "audio/wav", "x-upsert": "true" }, body });
       if (!put.ok) throw new Error(`Upload failed (${put.status})`);
       await post({ action: "part", id: job, idx: piece.index, start: piece.start, duration: piece.duration });
       await db.updatePiece({ ...piece, state: "remote" });
@@ -91,7 +95,7 @@ async function uploadOne(piece: Piece) {
 
 export const remote = {
   async available() {
-    availability ||= fetch(api("api/jobs?check=1"))
+    availability ||= fetch(api("api/jobs?check=1"), {cache:"no-store", signal:AbortSignal.timeout(8000)})
       .then((r) => (r.ok ? r.json() : {}) as Promise<{ configured?: boolean }>)
       .then((d) => !!d.configured)
       .catch(() => false);
@@ -141,19 +145,23 @@ export const remote = {
         await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       }
     }
+    // Uploaded sections may still be processed even if closing the job timed out.
+    jobWatcher.kick();
   },
 
   /** After a relaunch: finish uploads that were cut off. */
   async resumeUploads() {
-    for (const m of store.all()) {
+    for (const m of store.all().filter(m => m.status === "processing")) {
       const pieces = (await db.pieces(m.id)).filter((p) => p.state === "uploading");
       for (const p of pieces) {
         if (m.remoteJob) this.enqueue(p);
         else await db.updatePiece({ ...p, state: "pending" });
       }
-      if (m.remoteJob && !m.remoteJob.sealed && !pieces.length && m.status === "processing" && !(await db.kv("importing:" + m.id))) {
+      if (m.remoteJob && !m.remoteJob.sealed && m.status === "processing" && !(await db.kv("importing:" + m.id))) {
         const all = await db.pieces(m.id);
-        if (all.length) void this.seal(m.id, all.length);
+        if (all.length) void this.drain(m.id).then(() => this.seal(m.id, all.length));
+      } else if (!m.remoteJob && !(await db.kv("importing:" + m.id))) {
+        await transcriber.finishIfDone(m.id);
       }
     }
     transcriber.kick();
@@ -164,6 +172,16 @@ export const remote = {
 // ---------- collecting results ----------
 let timer: number | undefined;
 let polling = false;
+const stalled = new Map<string, number>();
+function recordStall(id: string) {
+  if (!navigator.onLine || document.hidden) return;
+  const since = stalled.get(id) || Date.now();
+  stalled.set(id, since);
+  if (Date.now() - since > 300000 && store.get(id)?.status === "processing") {
+    stalled.delete(id);
+    store.update(id, {status:"error", error:"No server progress for five minutes. Retry to check again. Completed parts are kept."});
+  }
+}
 
 async function poll(meetingId: string) {
   const m = store.get(meetingId);
@@ -176,7 +194,7 @@ async function poll(meetingId: string) {
     return;
   }
   const after = Math.min(...waiting.map((p) => p.index)) - 1;
-  const res = await fetch(api(`api/jobs?id=${encodeURIComponent(id)}&after=${after}`));
+  const res = await fetch(api(`api/jobs?id=${encodeURIComponent(id)}&after=${after}`), { cache:"no-store", signal:AbortSignal.timeout(25000) });
   if (res.status === 404) {
     // The server lost the job (e.g. cleaned up): finish on the phone.
     for (const p of waiting) await db.updatePiece({ ...p, state: "pending" });
@@ -184,7 +202,7 @@ async function poll(meetingId: string) {
     transcriber.kick();
     return;
   }
-  if (!res.ok) return;
+  if (!res.ok) throw new Error("Status unavailable");
   const st = await res.json();
   let changed = false;
   for (const r of st.results || []) {
@@ -192,7 +210,9 @@ async function poll(meetingId: string) {
     if (!p) continue;
     applyRemoteSegments(meetingId, p, r.segments || []);
     await seedRefsFromSegments(meetingId, p, r.segments || []).catch(() => {});
-    await db.updatePiece({ ...p, state: "done", lastError: undefined });
+    const saved = store.get(meetingId);
+    if (!saved) return;
+    await db.completePiece(p, saved);
     changed = true;
   }
   for (const f of st.failed || []) {
@@ -203,9 +223,10 @@ async function poll(meetingId: string) {
     transcriber.kick();
   }
   if (changed) {
+    stalled.delete(meetingId);
     transcriber.changed();
     await transcriber.finishIfDone(meetingId);
-  }
+  } else if (m.hasPcm && !active.has(meetingId)) recordStall(meetingId);
 }
 
 async function tick() {
@@ -216,7 +237,7 @@ async function tick() {
   try {
     const list = store.all().filter((m) => m.remoteJob && m.status === "processing");
     if (!list.length) return;
-    for (const m of list) await poll(m.id).catch(() => {});
+    await Promise.all(list.map(m => poll(m.id).catch(() => { if (m.hasPcm && !active.has(m.id)) recordStall(m.id); })));
     timer = window.setTimeout(() => void tick(), document.hidden ? 20000 : 4000);
   } finally {
     polling = false;

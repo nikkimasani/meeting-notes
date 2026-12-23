@@ -146,6 +146,21 @@ export async function decodeToPcm(
   onChunk: (pcm: Int16Array) => Promise<void> | void,
   onProgress?: (fraction: number) => void,
 ) {
+  // Recapp WAV exports are already mono 16-bit PCM. Read 30 s at a time.
+  const header = new DataView(await blob.slice(0, 44).arrayBuffer());
+  if (header.byteLength === 44 && header.getUint32(0) === 0x52494646 &&
+      header.getUint32(8) === 0x57415645 && header.getUint32(12) === 0x666d7420 &&
+      header.getUint32(16,true) === 16 && header.getUint16(20,true) === 1 &&
+      header.getUint16(22,true) === 1 && header.getUint32(24,true) === RATE &&
+      header.getUint16(34,true) === 16 && header.getUint32(36) === 0x64617461 &&
+      header.getUint32(40,true) === blob.size - 44 && blob.size > 44 && blob.size % 2 === 0) {
+    const step = RATE * 2 * 30;
+    for (let at = 44; at < blob.size; at += step) {
+      await onChunk(new Int16Array(await blob.slice(at, at + step).arrayBuffer()));
+      onProgress?.(Math.min(1, (at + step - 44) / (blob.size - 44)));
+    }
+    return;
+  }
   let ctx: BaseAudioContext;
   try {
     ctx = new OfflineAudioContext(1, 1, RATE);
@@ -203,16 +218,14 @@ async function decodeWhole(
       piece.set(init, 0);
       piece.set(bytes.subarray(start, end), init.length);
       zeroTfdt(piece, init.length);
-      try {
-        await onChunk(toMono16k(await decode(piece.buffer)));
-        decodedAny = true;
-      } catch {
-        /* skip a damaged fragment, e.g. the last one after a crash */
-      }
+      const decoded = await decode(piece.buffer).catch(() => null);
+      if (!decoded) throw new Error("Audio could not be read at section " + (i + 1) + ". Earlier sections are retained.");
+      await onChunk(toMono16k(decoded));
+      decodedAny = true;
       if (i % 12 === 0) onProgress?.(i / fragments.length);
     }
   } else {
-    const decoded = await decode(bytes.buffer.slice(0));
+    const decoded = await decode(bytes.buffer);
     const pcm = toMono16k(decoded);
     const step = RATE * 60;
     for (let i = 0; i < pcm.length; i += step) {

@@ -30,6 +30,7 @@ import { store, useMeeting, uid } from "../lib/store";
 import { askMeeting, draftFollowup, generateNotes, isDraftingFollowup, isGeneratingNotes, speakerName } from "../lib/ai";
 import { playbackBlob } from "../lib/export";
 import { processStoredAudio } from "../lib/importer";
+import { jobWatcher } from "../lib/remote";
 import { transcriber } from "../lib/transcriber";
 import { recorder } from "../lib/recorder";
 import { botLabel, cancelBot, makeBotLeave } from "../lib/bot";
@@ -68,12 +69,18 @@ function usePlayer(m: Meeting | undefined) {
     if (!m || !ready) return;
     let alive = true;
     let made: string | null = null;
-    void playbackBlob(m).then((blob) => {
-      if (!alive || !blob) return;
+    const controller = new AbortController();
+    void playbackBlob(m, controller.signal).then((blob) => {
+      if (!alive) return;
+      if (!blob) {
+        if (m.status !== "processing") toast("Audio unavailable here. Try Find recordings on the original device.", "error");
+        return;
+      }
       made = URL.createObjectURL(blob);
       setUrl(made);
-    });
+    }).catch(() => { if (alive) toast("Audio could not be read. Try Find recordings.", "error"); });
     return () => {
+      controller.abort();
       alive = false;
       if (made) URL.revokeObjectURL(made);
       setUrl(null);
@@ -256,7 +263,13 @@ export function MeetingScreen({ id, tab }: { id: string; tab: Tab }) {
           <button onClick={() => (setMoreOpen(false), setSpeakersOpen(true))} disabled={!Object.keys(m.speakers).length}>
             <Users /> Rename speakers
           </button>
-          {m.audioFiles.length > 0 && !m.hasPcm && (
+          {m.hasPcm && m.status === "ready" && !m.segments.length && (
+            <button onClick={() => {
+              setMoreOpen(false);
+              void transcriber.transcribeSaved(m.id).catch(e => toast(e.message, "error"));
+            }}><AudioLines /> Transcribe saved audio</button>
+          )}
+          {m.audioFiles.length > 0 && !m.hasPcm && m.status !== "processing" && (
             <button onClick={() => (setMoreOpen(false), void processStoredAudio(m.id))}>
               <AudioLines /> Transcribe audio again
             </button>
@@ -328,7 +341,7 @@ function StatusBanner({ m, status, stats }: { m: Meeting; status: string; stats:
         <span>{m.error || "Something went wrong."}</span>
         <button
           className="btn btn-ink btn-sm"
-          onClick={() => (m.hasPcm ? void transcriber.retry(m.id) : void processStoredAudio(m.id, true))}
+          onClick={() => (m.hasPcm ? void transcriber.retry(m.id).then(() => jobWatcher.kick()) : void processStoredAudio(m.id, true))}
         >
           Retry
         </button>
@@ -524,6 +537,7 @@ function TagEditor({ m }: { m: Meeting }) {
 // ---------- Transcript ----------
 function TranscriptTab({ m, player }: { m: Meeting; player: Player }) {
   const [q, setQ] = useState("");
+  const [highlights, setHighlights] = useState(false);
   const [follow, setFollow] = useState(true);
   const [active, setActive] = useState<Segment | null>(null);
   const [who, setWho] = useState<string | null>(null);
@@ -538,7 +552,7 @@ function TranscriptTab({ m, player }: { m: Meeting; player: Player }) {
     if (!follow || !activeId || !player.playing) return;
     document.getElementById("seg-" + activeId)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [activeId, follow, player.playing]);
-  const shown = m.segments.filter((s) => (!who || s.speaker === who) && (!q.trim() || s.text.toLowerCase().includes(q.toLowerCase())));
+  const shown = m.segments.filter((s) => (!highlights || s.highlight || s.comment) && (!who || s.speaker === who) && (!q.trim() || s.text.toLowerCase().includes(q.toLowerCase())));
   if (!m.segments.length)
     return (
       <div className="pad">
@@ -558,6 +572,9 @@ function TranscriptTab({ m, player }: { m: Meeting; player: Player }) {
           </label>
         )}
       </div>
+      {m.segments.some(s => s.highlight || s.comment) && (
+        <label className="follow"><input type="checkbox" checked={highlights} onChange={e => setHighlights(e.target.checked)} /> Highlights and comments only</label>
+      )}
       {speakers.length > 1 && (
         <div className="who-filter" role="group" aria-label="Show speaker">
           <button className={!who ? "on" : ""} onClick={() => setWho(null)}>

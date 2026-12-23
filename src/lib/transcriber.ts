@@ -28,13 +28,36 @@ export const transcriber = {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
+  async transcribeSaved(id: string) {
+    const m = store.get(id);
+    if (!m || m.status !== "ready" || m.segments.length || held.has(id)) return;
+    held.add(id);
+    try {
+      const keys = await db.keys("pcm", IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
+      if (!keys.length) throw new Error("No audio sections found.");
+      let start = 0;
+      const pieces: Piece[] = [];
+      for (const key of keys) {
+        const index = Number((key as IDBValidKey[])[1]);
+        const data = await db.pcm(id,index);
+        if (!data?.length) throw new Error("A saved section is missing.");
+        const duration = data.length / RATE;
+        pieces.push({meetingId:id, index, start, duration, state:"pending", attempts:0});
+        start += duration;
+      }
+      await db.queuePieces(pieces);
+      store.update(id, {status:"processing", duration:start, remoteJob:undefined, notesError:undefined});
+    } finally { held.delete(id); }
+    this.kick();
+  },
   /** Re-queues failed pieces for a meeting. */
   async retry(meetingId: string) {
     const pieces = await db.pieces(meetingId);
     for (const p of pieces.filter((p) => p.state === "failed"))
-      await db.updatePiece({ ...p, state: "pending", attempts: 0, lastError: undefined });
+      await db.updatePiece({ ...p, state: "pending", attempts: 0, notBefore: undefined, lastError: undefined });
     store.update(meetingId, { status: "processing", error: undefined });
     this.kick();
+    await this.finishIfDone(meetingId);
   },
   /** Called when capture/import has finished feeding pieces. */
   /** While a file is still being read, more pieces are coming: don't call it finished. */
@@ -57,7 +80,7 @@ export const transcriber = {
       });
       return;
     }
-    if (m.status === "processing") {
+    if (m.status === "processing" && pieces.length && store.get(meetingId)?.status === "processing") {
       store.update(meetingId, { status: "ready", error: undefined });
       if (m.segments.length) void generateNotes(meetingId);
       else store.update(meetingId, { notesError: "No speech was detected in this recording." });
@@ -94,24 +117,32 @@ async function loop() {
       if (!pending.length && !inFlight.size) break;
       const now = Date.now();
       let started = 0;
+      const serial = new Set<string>();
       for (const p of pending) {
         if (inFlight.size >= AT_ONCE) break;
-        if (p.notBefore && p.notBefore > now) continue;
+        if (serial.has(p.meetingId) || (p.notBefore && p.notBefore > now)) continue;
         // Until a meeting has voice samples of its speakers, do its parts one at a time
         // so every part can be matched to the same people.
         const busySameMeeting = [...inFlight].some((k) => k.startsWith(p.meetingId + ":"));
-        if (busySameMeeting && !((await db.kv<Ref[]>("refs:" + p.meetingId)) || []).length) continue;
+        if (busySameMeeting && !((await db.kv<Ref[]>("refs:" + p.meetingId)) || []).length) {
+          if ([...inFlight].some(k => k.startsWith(p.meetingId + ":"))) {
+            serial.add(p.meetingId);
+            continue;
+          }
+        }
         inFlight.add(pieceKey(p));
         started++;
         void processPiece(p)
-          .catch(() => {})
+          .catch((e) => db.updatePiece({...p, state:"failed", lastError: e.message})
+            .then(() => transcriber.finishIfDone(p.meetingId))
+            .catch(() => store.update(p.meetingId, {status:"error", error:"Could not save the transcript. Check storage and retry."})))
           .finally(() => {
             inFlight.delete(pieceKey(p));
             emit();
             wake?.();
           });
       }
-      if (!started) {
+      if (!started && (inFlight.size || pending.every(p => p.notBefore && p.notBefore > now))) {
         const waitFor = pending.filter((p) => p.notBefore && p.notBefore > now).map((p) => p.notBefore! - now);
         await sleep(inFlight.size ? 30000 : Math.max(500, Math.min(30000, ...(waitFor.length ? waitFor : [1000]))));
       }
@@ -127,6 +158,7 @@ async function processPiece(piece: Piece) {
   const pcm = await db.pcm(piece.meetingId, piece.index);
   if (!meeting || !pcm) {
     await db.updatePiece({ ...piece, state: "failed", lastError: "Audio for this part is missing." });
+    await transcriber.finishIfDone(piece.meetingId);
     return;
   }
   const refs = ((await db.kv<Ref[]>("refs:" + piece.meetingId)) || []).slice(0, 4);
@@ -139,8 +171,9 @@ async function processPiece(piece: Piece) {
   }
   let data: any;
   try {
-    const res = await fetch(api("api/transcribe"), { method: "POST", body: form });
-    data = await res.json().catch(() => ({}));
+    const res = await fetch(api("api/transcribe"), { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
+    data = await res.json();
+    if (res.ok && !Array.isArray(data.segments) && typeof data.text !== "string" && typeof data.transcript !== "string") throw new Error("Invalid transcript response");
     if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), { status: res.status });
   } catch (e: any) {
     const attempts = piece.attempts + 1;
@@ -227,7 +260,8 @@ async function processPiece(piece: Piece) {
       m.marks || [],
     ),
   }));
-  await db.updatePiece({ ...piece, state: "done", attempts: piece.attempts + 1, lastError: undefined });
+  const saved = store.get(piece.meetingId);
+  if (saved) await db.completePiece({ ...piece, attempts: piece.attempts + 1 }, saved);
   await transcriber.finishIfDone(piece.meetingId);
 }
 

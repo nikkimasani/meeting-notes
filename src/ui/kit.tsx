@@ -329,7 +329,7 @@ export function statusText(m: Meeting, stats: ReturnType<typeof usePieceStats>, 
       : `Reading audio… ${Math.round(importing * 100)}%`;
   if (m.status === "processing" && stats && stats.uploading)
     return `Uploading · ${stats.total - stats.uploading} of ${stats.total} parts · keep Recapp open${offline}`;
-  if (m.status === "processing" && stats && stats.remote)
+  if (m.status === "processing" && stats && stats.remote && !stats.pending && m.remoteJob?.sealed)
     return `Transcribing on the server · ${stats.done} of ${stats.total} parts · safe to lock your phone`;
   if (m.status === "processing")
     return stats && stats.total ? `Transcribing · ${stats.done} of ${stats.total} parts${offline}` : "Transcribing…";

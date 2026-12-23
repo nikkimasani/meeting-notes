@@ -1,7 +1,8 @@
 import { remote } from "./remote";
 import { db } from "./db";
 import { newMeeting, store } from "./store";
-import { RATE, decodeToPcm, peaksOf } from "./audio";
+import { Waveform } from "./peaks";
+import { RATE, decodeToPcm } from "./audio";
 import { transcriber } from "./transcriber";
 
 const PIECE = 30 * RATE;
@@ -27,6 +28,7 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
   let index = 0;
   let start = 0;
   const peaks: number[] = [];
+  const waveform = new Waveform();
   // Transcribe on the server when it's available, so the phone can be locked after upload.
   const onServer = await remote.begin(meetingId);
   // Resuming: parts already saved are kept; skip that much audio.
@@ -56,7 +58,7 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
   await decodeToPcm(
     blob,
     async (pcm) => {
-      peaks.push(...peaksOf(pcm));
+      waveform.append(pcm, peaks);
       let offset = 0;
       if (skip > 0) {
         offset = Math.min(skip, pcm.length);
@@ -73,6 +75,7 @@ async function feedPieces(meetingId: string, blob: Blob, resume = false) {
     (f) => setProgress(meetingId, f),
   );
   await flush();
+  waveform.flush(peaks);
   store.update(meetingId, { peaks, duration: start, hasPcm: true });
   if (onServer) {
     // Parts saved before a relaunch that never reached the server.
@@ -120,7 +123,7 @@ export async function importFile(file: File) {
       // Stored as a Blob so a big file is never copied into memory.
       await db.saveAudio(key, file, file.type || "audio/mpeg");
     } catch {
-      /* storage full: still transcribe */
+      store.update(m.id, {audioFiles: []});
     }
   }
   void runDecode(m.id, file);
@@ -141,6 +144,7 @@ export async function processStoredAudio(meetingId: string, resume = false) {
     store.update(meetingId, { status: "processing", error: undefined });
   } else {
     await db.clearPieces(meetingId);
+    store.update(meetingId, {remoteJob: undefined});
     store.update(meetingId, { status: "processing", error: undefined, segments: [] });
   }
   void runDecode(meetingId, blob, resume);
@@ -149,15 +153,15 @@ export async function processStoredAudio(meetingId: string, resume = false) {
 async function runDecode(meetingId: string, blob: Blob, resume = false) {
   setProgress(meetingId, 0);
   transcriber.hold(meetingId);
-  await db.setKv("importing:" + meetingId, true);
   try {
+    await db.setKv("importing:" + meetingId, true);
     await feedPieces(meetingId, blob, resume);
     transcriber.release(meetingId);
     await db.setKv("importing:" + meetingId, null);
     await transcriber.finishIfDone(meetingId);
   } catch (e: any) {
     transcriber.release(meetingId);
-    await db.setKv("importing:" + meetingId, null);
+    await db.setKv("importing:" + meetingId, null).catch(() => {});
     store.update(meetingId, { status: "error", error: friendlyDecodeError(e) });
   } finally {
     transcriber.release(meetingId);
@@ -167,9 +171,9 @@ async function runDecode(meetingId: string, blob: Blob, resume = false) {
 
 /** An import that was cut off (app closed, phone locked too long) starts over on next launch. */
 export async function resumeInterruptedImports() {
-  for (const m of store.all().filter((x) => x.source === "import" && x.status === "processing")) {
+  for (const m of store.all().filter((x) => (x.source === "import" || x.source === "migrated") && x.status === "processing")) {
     if (progress.has(m.id) || !(await db.kv("importing:" + m.id))) continue;
-    if (m.audioFiles[0]) void processStoredAudio(m.id, true);
+    if (m.audioFiles[0]) await processStoredAudio(m.id, true);
     else {
       await db.setKv("importing:" + m.id, null);
       store.update(m.id, { status: "error", error: "The import stopped before it finished. Import the file again and keep the app open until it's done." });

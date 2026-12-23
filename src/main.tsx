@@ -82,12 +82,12 @@ function App() {
           return 0;
         });
         if (migrated) {
-          await store.load();
           toast(`Brought over ${migrated} meeting${migrated === 1 ? "" : "s"} from the previous version`);
         }
-        await recoverInterruptedRecordings();
-        await resumeInterruptedImports();
-        await remote.resumeUploads();
+        for (const recover of [recoverInterruptedRecordings, resumeInterruptedImports, () => remote.resumeUploads()]) {
+          try { await recover(); }
+          catch { toast("Some audio could not be restored. Check storage and try Find recordings.", "error"); }
+        }
         transcriber.kick();
         botWatcher.kick();
         void requestPersistence();

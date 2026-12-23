@@ -20,6 +20,7 @@ import {
 import { BotSheet } from "./BotSheet";
 import { ExportSheet } from "./ExportSheet";
 import { store, useMeetings } from "../lib/store";
+import { findRecordings } from "../lib/recovery";
 import { importFile } from "../lib/importer";
 import { botLabel, cancelBot } from "../lib/bot";
 import type { Meeting } from "../lib/types";
@@ -50,6 +51,20 @@ function greeting() {
 
 export function Home() {
   const meetings = useMeetings();
+  const [scanning, setScanning] = useState(false);
+  const [report, setReport] = useState("");
+  async function recover() {
+    setScanning(true);
+    try {
+      const n = await findRecordings();
+      setFilter("all");
+      setQuery("");
+      setReport(n ? "Restored or repaired " + n + " meeting(s). Export a backup now." :
+        "No additional recordings found on " + location.hostname + ". Try the original device, browser, Home Screen app or Toolbox where you recorded. Keep site data intact.");
+    } catch (e: any) {
+      setReport("Scan incomplete. " + e.message);
+    } finally { setScanning(false); }
+  }
   const rec = useRecorder();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -237,8 +252,10 @@ export function Home() {
           <section className="sec sec-meetings">
             <div className="sec-head">
               <h2 className="sec-title">Meetings</h2>
+              <button className="btn btn-quiet btn-sm" disabled={scanning || rec.state !== "idle"} onClick={recover}>{scanning ? "Looking…" : "Find recordings"}</button>
               {past.length > 0 && <span className="sec-count mono">{past.length}</span>}
             </div>
+            {report && <p role="status" className="quiet-note">{report}</p>}
             {past.length > 0 && (
               <div className="filters" role="group" aria-label="Filter">
                 {(

@@ -1,3 +1,4 @@
+import { wavHeader } from "./audio";
 import type { Meeting, Piece } from "./types";
 
 // One database for everything. ArrayBuffers (not Blobs) are stored because
@@ -115,17 +116,31 @@ export const db = {
     tx.objectStore("pcm").delete(range);
     tx.objectStore("pieces").delete(range);
     tx.objectStore("audio").delete(IDBKeyRange.bound(id + ":", id + ":￿"));
-    tx.objectStore("kv").delete("refs:" + id);
+    for (const prefix of ["partial:", "importing:", "refs:"]) tx.objectStore("kv").delete(prefix + id);
     tx.objectStore("kv").delete(IDBKeyRange.bound(id + ":", id + ":￿"));
     await done(tx);
   },
 
   /** Saves a slice of PCM and its queue entry in one atomic write. */
-  async savePiece(piece: Piece, pcm: Int16Array) {
+  async savePiece(piece: Piece, pcm: Int16Array, clearCheckpoint = false) {
     const d = await open();
-    const tx = d.transaction(["pcm", "pieces"], "readwrite");
+    const tx = d.transaction(clearCheckpoint ? ["pcm", "pieces", "kv"] : ["pcm", "pieces"], "readwrite");
+    if (clearCheckpoint) tx.objectStore("kv").delete("partial:" + piece.meetingId);
     tx.objectStore("pcm").put({ meetingId: piece.meetingId, index: piece.index, data: pcm.buffer.slice(0) });
     tx.objectStore("pieces").put(piece);
+    await done(tx);
+  },
+  async queuePieces(pieces: Piece[]) {
+    const d = await open();
+    const tx = d.transaction("pieces", "readwrite");
+    for (const p of pieces) tx.objectStore("pieces").put(p);
+    await done(tx);
+  },
+  async completePiece(piece: Piece, meeting: Meeting) {
+    const d = await open();
+    const tx = d.transaction(["meetings", "pieces"], "readwrite");
+    tx.objectStore("meetings").put(meeting);
+    tx.objectStore("pieces").put({...piece, state:"done", lastError:undefined});
     await done(tx);
   },
   updatePiece: (piece: Piece) => put("pieces", piece),
@@ -139,9 +154,23 @@ export const db = {
     const row = await get<{ data: ArrayBuffer }>("pcm", [meetingId, index]);
     return row ? new Int16Array(row.data) : null;
   },
-  async allPcm(meetingId: string): Promise<ArrayBuffer[]> {
-    const rows = await byMeeting<{ index: number; data: ArrayBuffer }>("pcm", meetingId);
-    return rows.sort((a, b) => a.index - b.index).map((r) => r.data);
+  async keys(name: "pcm" | "audio" | "kv", range?: IDBKeyRange) {
+    const d = await open();
+    return result(d.transaction(name).objectStore(name).getAllKeys(range));
+  },
+  // Convert each block to a browser-managed Blob before reading the next one.
+  async pcmBlob(id: string, signal?: AbortSignal) {
+    const keys = await this.keys("pcm", IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
+    const parts: Blob[] = [];
+    for (const key of keys) {
+      if (signal?.aborted) return null;
+      const row = await get<{data: ArrayBuffer}>("pcm", key);
+      if (!row) throw new Error("A saved audio block is missing.");
+      parts.push(new Blob([row.data]));
+    }
+    if (!parts.length) return null;
+    const bytes = parts.reduce((sum, p) => sum + p.size, 0);
+    return new Blob([wavHeader(bytes), ...parts], {type:"audio/wav"});
   },
 
   saveAudio: (key: string, data: ArrayBuffer | Blob, type: string) => put("audio", { key, data, type }),
@@ -164,12 +193,12 @@ export const db = {
     const store = d.transaction("kv").objectStore("kv");
     const count = ((await result(store.get(key + "#count"))) as number) || 0;
     if (!count) return null;
-    const parts: { data: ArrayBuffer; type: string }[] = [];
+    const parts: Blob[] = [];
     for (let i = 0; i < count; i++) {
       const p = await result(d.transaction("kv").objectStore("kv").get(key + "#" + i));
-      if (p) parts.push(p as { data: ArrayBuffer; type: string });
+      if (p) parts.push(new Blob([p.data], {type:p.type}));
     }
-    return new Blob(parts.map((p) => p.data), { type: parts[0]?.type || "audio/mp4" });
+    return new Blob(parts, { type: parts[0]?.type || "audio/mp4" });
   },
 
   kv: <T>(key: string) => get<T>("kv", key),

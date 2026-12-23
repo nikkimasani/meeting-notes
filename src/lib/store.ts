@@ -37,6 +37,16 @@ export const store = {
   all: () => [...state.meetings.values()],
   async load() {
     const list = await db.meetings();
+    for (const m of list) {
+      for (const k of ["segments", "tags", "peaks", "audioFiles", "chat"] as const)
+        if (!Array.isArray(m[k])) m[k] = [];
+      m.speakers ||= {};
+      if (m.notes) {
+        for (const k of ["actions", "outline", "topics", "keyPoints", "decisions", "openQuestions"] as const)
+          if (!Array.isArray(m.notes[k])) m.notes[k] = [];
+        m.notes.actions = m.notes.actions.filter(Boolean).map(a => ({...a, task:String(a.task || "")}));
+      }
+    }
     state = { meetings: new Map(list.map((m) => [m.id, m])), loaded: true };
     emit();
   },

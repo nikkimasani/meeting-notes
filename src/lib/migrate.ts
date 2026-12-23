@@ -53,8 +53,8 @@ function readOldRecordings(): Promise<OldRecording[]> {
 
 const PLACEHOLDER = /^(processing audio…|recording recovered\.|transcription queued safely)/i;
 
-export async function migrateOldData(): Promise<number> {
-  if (await db.kv("migrated-v1")) return 0;
+export async function migrateOldData(rescan = false): Promise<number> {
+  if (!rescan && await db.kv("migrated-v1")) return 0;
   let old: any[] = [];
   try {
     old = JSON.parse(localStorage.getItem(OLD_KEY) || "[]");
@@ -70,6 +70,20 @@ export async function migrateOldData(): Promise<number> {
     if (!o || o.id === "welcome") continue;
     const rec = byId.get(o.localRecordingId || o.id);
     const hasTranscript = o.transcript && !PLACEHOLDER.test(String(o.transcript).trim());
+    const previous = store.all().find(m => m.source === "migrated" &&
+      (m.legacyId === String(o.id) || (o.date && m.createdAt === o.date && m.title === (o.title || "Untitled meeting"))));
+    if (previous) {
+      if (rec) {
+        used.add(rec.id);
+        if (!previous.audioFiles.length) {
+          const key = previous.id + ":original";
+          await db.saveAudio(key, rec.blob, rec.mimeType || "audio/mp4");
+          store.update(previous.id, {audioFiles:[{name:"recording.m4a", key, type:rec.mimeType}]});
+          count++;
+        }
+      }
+      continue;
+    }
     if (o.status === "planned" && !hasTranscript && !rec) continue;
     const speakers: Record<string, string> = {};
     const idFor = new Map<string, string>();
@@ -103,9 +117,9 @@ export async function migrateOldData(): Promise<number> {
         });
     }
     const summaryOk = o.summary && !/will appear after transcription|recovered from continuous|creating ai meeting notes/i.test(o.summary);
-    const actions = (o.actions || []).map((task: string, i: number) => ({
+    const actions = (Array.isArray(o.actions) ? o.actions : []).map((task: string, i: number) => ({
       id: uid(),
-      task,
+      task: String((task as any)?.task || task || ""),
       owner: o.actionDetails?.[i]?.owner || null,
       due: o.actionDetails?.[i]?.due || null,
       start: null,
@@ -113,6 +127,7 @@ export async function migrateOldData(): Promise<number> {
     }));
     const m: Meeting = newMeeting({
       id: uid(),
+      legacyId: String(o.id),
       title: o.title || "Untitled meeting",
       titleIsAuto: !o.title || /^(meeting|recovered meeting)\b/i.test(o.title),
       createdAt: o.date || new Date().toISOString(),
@@ -145,7 +160,7 @@ export async function migrateOldData(): Promise<number> {
     if (rec) {
       used.add(rec.id);
       const key = `${m.id}:original`;
-      await db.saveAudio(key, await rec.blob.arrayBuffer(), rec.mimeType || "audio/mp4");
+      await db.saveAudio(key, rec.blob, rec.mimeType || "audio/mp4");
       m.audioFiles = [{ name: `recording.${(rec.mimeType || "").includes("webm") ? "webm" : "m4a"}`, type: rec.mimeType, key }];
     }
     await store.add(m);
@@ -154,7 +169,9 @@ export async function migrateOldData(): Promise<number> {
 
   // Recordings that never got a meeting entry.
   for (const rec of recordings.filter((r) => !used.has(r.id))) {
+    if (store.all().some(m => m.source === "migrated" && (m.legacyId === rec.id || (m.createdAt === rec.startedAt && m.audioFiles.length)))) continue;
     const m = newMeeting({
+      legacyId: rec.id,
       title: `Recovered recording · ${new Date(rec.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`,
       createdAt: rec.startedAt,
       duration: rec.duration,
@@ -163,7 +180,7 @@ export async function migrateOldData(): Promise<number> {
       source: "migrated",
     });
     const key = `${m.id}:original`;
-    await db.saveAudio(key, await rec.blob.arrayBuffer(), rec.mimeType || "audio/mp4");
+    await db.saveAudio(key, rec.blob, rec.mimeType || "audio/mp4");
     m.audioFiles = [{ name: "recording.m4a", type: rec.mimeType, key }];
     await store.add(m);
     count++;
