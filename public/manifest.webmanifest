@@ -6,8 +6,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#121210",
-  "theme_color": "#121210",
+  "background_color": "#101420",
+  "theme_color": "#101420",
   "categories": [
     "productivity",
     "business",
@@ -50,7 +50,7 @@
       "src": "recapp-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121210" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f8fc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101420" media="(prefers-color-scheme: dark)">
 <meta name="description" content="Recapp turns meetings into transcripts, summaries, decisions, and action items.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Recapp">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" href="recapp-icon-192.png">
+<link rel="icon" type="image/svg+xml" href="recapp.svg">
 <link rel="apple-touch-icon" href="recapp-apple-touch.png">
 <title>Recapp</title>
 <script>
@@ -26,12 +26,12 @@
   setTimeout(function () {
     if (window.__recappStarted) return;
     var box = document.createElement('div');
-    box.setAttribute('style', 'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;text-align:center;background:#121210;color:#f3f0e8;font:15px/1.45 -apple-system,system-ui,sans-serif');
+    box.setAttribute('style', 'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;text-align:center;background:#101420;color:#f6f8fc;font:15px/1.45 -apple-system,system-ui,sans-serif');
     box.innerHTML = '<b style="font-size:20px">Recapp didn\u2019t start</b>' +
-      '<p style="max-width:340px;color:#bdb8aa;margin:0">Your meetings are safe. Try again, or reset the app\u2019s saved files (this keeps your meetings).</p>' +
-      '<button id="rc-retry" style="font:inherit;font-weight:600;padding:11px 20px;border-radius:999px;border:0;background:#e2ff3d;color:#161513">Try again</button>' +
-      '<button id="rc-reset" style="font:inherit;padding:10px 18px;border-radius:999px;border:1px solid #4a473f;background:none;color:#f3f0e8">Reset app files and reload</button>' +
-      '<small style="max-width:340px;color:#8a8577;word-break:break-word">' + (errs.length ? errs.slice(0, 3).join(' \u00b7 ').replace(/</g, '&lt;') : 'Still waiting for storage to open.') + '</small>';
+      '<p style="max-width:340px;color:#c0c9df;margin:0">Your meetings are safe. Try again, or reset the app\u2019s saved files (this keeps your meetings).</p>' +
+      '<button id="rc-retry" style="font:inherit;font-weight:600;padding:11px 20px;border-radius:999px;border:0;background:#b3c5ff;color:#161513">Try again</button>' +
+      '<button id="rc-reset" style="font:inherit;padding:10px 18px;border-radius:999px;border:1px solid #4a473f;background:none;color:#f6f8fc">Reset app files and reload</button>' +
+      '<small style="max-width:340px;color:#a2aecb;word-break:break-word">' + (errs.length ? errs.slice(0, 3).join(' \u00b7 ').replace(/</g, '&lt;') : 'Still waiting for storage to open.') + '</small>';
     document.body.appendChild(box);
     document.getElementById('rc-retry').onclick = function () { location.reload(); };
     document.getElementById('rc-reset').onclick = function () {

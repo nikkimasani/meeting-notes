@@ -121,7 +121,7 @@ function App() {
   if (bootError)
     return (
       <div className="boot boot-error">
-        <img src="recapp-mark.png" alt="" />
+        <img src="recapp.svg" alt="" />
         <b>Recapp couldn't open its storage</b>
         <p>{bootError}</p>
         <button className="btn btn-ink" onClick={() => location.reload()}>
@@ -132,7 +132,7 @@ function App() {
   if (!loaded || !booted)
     return (
       <div className="boot">
-        <img src="recapp-mark.png" alt="" />
+        <img src="recapp.svg" alt="" />
         {slow && <p className="boot-note">Opening your meetings…</p>}
       </div>
     );

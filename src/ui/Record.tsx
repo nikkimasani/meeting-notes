@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Highlighter, Pause, Play, Square, WifiOff, Mic, Bot } from "lucide-react";
+import { Soundscape } from "./Soundscape";
 import { BotSheet } from "./BotSheet";
 import { recorder } from "../lib/recorder";
 import { newMeeting, store, useMeeting } from "../lib/store";
@@ -9,7 +10,11 @@ import { useRecorder } from "./Rail";
 
 export function RecordScreen() {
   const rec = useRecorder();
-  return rec.state === "idle" || rec.state === "starting" ? <Setup starting={rec.state === "starting"} error={rec.error} /> : <Live />;
+  return rec.state === "idle" || rec.state === "starting" ? (
+    <Setup starting={rec.state === "starting"} error={rec.error} />
+  ) : (
+    <Live />
+  );
 }
 
 function Setup({ starting, error }: { starting: boolean; error: string }) {
@@ -34,11 +39,14 @@ function Setup({ starting, error }: { starting: boolean; error: string }) {
         </button>
       </header>
       <div className="rec-setup-body">
-        <div className="mic-orb" aria-hidden="true">
-          <Mic />
+        <div className="record-cover">
+          <Soundscape />
+          <div className="mic-orb" aria-hidden="true">
+            <Mic />
+          </div>
+          <h1 className="display">New recording</h1>
         </div>
-        <h1 className="display">New recording</h1>
-        <p className="lede">Words appear as people talk. Everything is saved on this phone every few seconds, so nothing is lost if the app closes.</p>
+        <p className="lede">Recapp saves audio on this device as you record. Keep the app open and your screen unlocked.</p>
         <label className="field">
           <span>Title (optional)</span>
           <input value={title} placeholder="e.g. Weekly marketing sync" onChange={(e) => setTitle(e.target.value)} />
@@ -75,7 +83,7 @@ function Setup({ starting, error }: { starting: boolean; error: string }) {
         <button className="btn btn-rec btn-xl" disabled={!consent || starting} onClick={start}>
           <i className="rec-dot" /> {starting ? "Starting…" : "Start recording"}
         </button>
-        <p className="fine">Tip: keep the screen on and the app open while recording. Locking your phone or switching apps can interrupt the microphone.</p>
+
         <button className="bot-entry" onClick={() => setBotOpen(true)}>
           <Bot />
           <span>
@@ -120,6 +128,18 @@ function Live() {
         <div className="live-status">
           <i className={`rec-dot ${rec.state === "paused" ? "paused" : ""}`} />
           <span className="mono live-clock">{clock(rec.elapsed)}</span>
+          <span className="capture-label">
+            {
+              {
+                recording: "Recording",
+                paused: "Paused",
+                interrupted: "Interrupted",
+                stopping: "Saving…",
+                starting: "Starting…",
+                idle: "",
+              }[rec.state]
+            }
+          </span>
           <Meter level={rec.level} active={rec.state === "recording"} />
         </div>
         <input
@@ -137,7 +157,7 @@ function Live() {
       )}
       {rec.state === "interrupted" && (
         <div className="notice notice-warn">
-          <span>The microphone was interrupted (a call, Siri, or another app). Everything up to now is saved.</span>
+          <span>The microphone was interrupted (a call, Siri, or another app). Resume when the microphone is available.</span>
           <button className="btn btn-ink btn-sm" onClick={() => void recorder.reconnect()}>
             Resume recording
           </button>
@@ -154,7 +174,9 @@ function Live() {
         }}
       >
         {m.segments.length === 0 && (
-          <p className="live-hint">Start talking. The first lines appear about 15–30 seconds in, then keep flowing as you speak.</p>
+          <p className="live-hint">
+            Start talking. The first lines appear about 15–30 seconds in, then keep flowing as you speak.
+          </p>
         )}
         {m.segments.map((s, i) => {
           const prev = m.segments[i - 1];
@@ -187,14 +209,22 @@ function Live() {
       </div>
 
       <footer className="live-controls">
-        <button className={`ctl ${Date.now() - marked < 1500 ? "flash" : ""}`} onClick={mark} disabled={rec.state !== "recording"}>
+        <button
+          className={`ctl ${Date.now() - marked < 1500 ? "flash" : ""}`}
+          onClick={mark}
+          disabled={rec.state !== "recording"}
+        >
           <Highlighter />
           <span>Highlight</span>
         </button>
         <button className="ctl-stop" onClick={stop} disabled={rec.state === "stopping"} aria-label="Stop and save">
           <Square />
         </button>
-        <button className="ctl" onClick={() => (rec.state === "paused" ? recorder.resume() : recorder.pause())} disabled={rec.state === "interrupted" || rec.state === "stopping"}>
+        <button
+          className="ctl"
+          onClick={() => (rec.state === "paused" ? recorder.resume() : recorder.pause())}
+          disabled={rec.state === "interrupted" || rec.state === "stopping"}
+        >
           {rec.state === "paused" ? <Play /> : <Pause />}
           <span>{rec.state === "paused" ? "Resume" : "Pause"}</span>
         </button>

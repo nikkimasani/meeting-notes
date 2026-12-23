@@ -3,20 +3,17 @@ import {
   Search,
   Upload,
   Star,
-  X,
-  Sparkles,
-  Mic,
+  History,
+  AudioLines,
+  CircleAlert,
   Bot,
   CalendarClock,
   ChevronRight,
   Download,
-  Users,
   ListChecks,
   Highlighter,
-  FileText,
-  Languages,
-  Plus,
 } from "lucide-react";
+import { Soundscape } from "./Soundscape";
 import { BotSheet } from "./BotSheet";
 import { ExportSheet } from "./ExportSheet";
 import { store, useMeetings } from "../lib/store";
@@ -44,10 +41,7 @@ import { TaskRow } from "./Tasks";
 
 const ACCEPT = "audio/*,video/*,.m4a,.mp3,.wav,.mp4,.mov,.webm";
 
-function greeting() {
-  const h = new Date().getHours();
-  return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-}
+const needsAttention = (m: Meeting) => m.status === "error" || m.status === "needs_audio_processing";
 
 export function Home() {
   const meetings = useMeetings();
@@ -59,16 +53,23 @@ export function Home() {
       const n = await findRecordings();
       setFilter("all");
       setQuery("");
-      setReport(n ? "Restored or repaired " + n + " meeting(s). Export a backup now." :
-        "No additional recordings found on " + location.hostname + ". Try the original device, browser, Home Screen app or Toolbox where you recorded. Keep site data intact.");
+      setReport(
+        n
+          ? "Restored or repaired " + n + " meeting(s). Export a backup now."
+          : "No additional recordings found on " +
+              location.hostname +
+              ". Try the original device, browser, Home Screen app or Toolbox where you recorded. Keep site data intact.",
+      );
     } catch (e: any) {
       setReport("Scan incomplete. " + e.message);
-    } finally { setScanning(false); }
+    } finally {
+      setScanning(false);
+    }
   }
   const rec = useRecorder();
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<"all" | "starred" | "tasks" | "calls">("all");
+
+  const [filter, setFilter] = useState<"all" | "starred" | "tasks" | "calls" | "attention">("all");
   const [bot, setBot] = useState<null | "now" | "later">(null);
   const [exportOpen, setExportOpen] = useState(false);
   useTick(30_000);
@@ -86,6 +87,7 @@ export function Home() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return past.filter((m) => {
+      if (filter === "attention" && !needsAttention(m)) return false;
       if (filter === "starred" && !m.starred) return false;
       if (filter === "tasks" && !m.notes?.actions.some((a) => !a.done)) return false;
       if (filter === "calls" && m.source !== "bot") return false;
@@ -114,15 +116,13 @@ export function Home() {
 
   const openTasks = useMemo(
     () =>
-      past
-        .flatMap((m) => (m.notes?.actions || []).filter((a) => !a.done && a.task.trim()).map((a) => ({ m, a })))
-        .slice(0, 4),
+      past.flatMap((m) => (m.notes?.actions || []).filter((a) => !a.done && a.task.trim()).map((a) => ({ m, a }))).slice(0, 4),
     [past],
   );
   const openCount = past.reduce((n, m) => n + (m.notes?.actions.filter((a) => !a.done && a.task.trim()).length || 0), 0);
   const week = past.filter((m) => Date.now() - +new Date(m.createdAt) < 7 * 864e5);
   const weekSec = week.reduce((n, m) => n + m.duration, 0);
-  const hlCount = past.reduce((n, m) => n + m.segments.filter((s) => s.highlight).length, 0);
+  const attention = past.filter(needsAttention).length;
 
   const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,49 +138,40 @@ export function Home() {
 
   return (
     <div className="home">
-      <header className="home-head">
+      <header className="library-head">
         <div className="home-brand">
-          <img src="recapp-mark.png" alt="" />
-          <span>Recapp</span>
+          <img src="recapp.svg" alt="" />
+          Recapp
         </div>
-        <div className="home-tools">
-          <button className="icon-btn" aria-label="Search" onClick={() => setSearching((s) => !s)}>
-            {searching ? <X /> : <Search />}
-          </button>
-          <button className="icon-btn" aria-label="Export everything" title="Export everything" onClick={() => setExportOpen(true)} disabled={!past.length}>
-            <Download />
-          </button>
-        </div>
+        <span className="today">{today}</span>
+        <button className="export-library" onClick={() => setExportOpen(true)} disabled={!past.length}>
+          <Download size={17} /> Export all
+        </button>
       </header>
-
-      <div className="hero">
-        <p className="kicker">{today}</p>
-        <h1 className="page-title">
-          <span className="hl">{greeting()}</span>
-        </h1>
-        <div className="hero-tools">
-          <button className="icon-btn" aria-label="Search" onClick={() => setSearching((s) => !s)}>
-            {searching ? <X /> : <Search />}
+      <section className="studio">
+        <Soundscape />
+        <h1>My meetings</h1>
+        <p>
+          {week.length
+            ? `${week.length} meeting${week.length === 1 ? "" : "s"} · ${minutes(weekSec)} in the last 7 days`
+            : "Record a conversation or bring in a file."}
+        </p>
+        <div className="studio-actions">
+          <button onClick={() => document.getElementById("audio-import")?.click()}>
+            <Upload />
+            Import
           </button>
-          <button className="btn btn-quiet btn-sm" onClick={() => setExportOpen(true)} disabled={!past.length}>
-            <Download /> Export all
+          <input hidden id="audio-import" type="file" accept={ACCEPT} onChange={onImport} />
+          <button onClick={() => setBot("now")}>
+            <Bot />
+            Notetaker
+          </button>
+          <button onClick={() => setBot("later")}>
+            <CalendarClock />
+            Schedule
           </button>
         </div>
-      </div>
-
-      {(searching || query) && (
-        <div className="search">
-          <Search />
-          <input
-            autoFocus
-            type="search"
-            placeholder="Search people, topics, transcripts, notes"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search meetings"
-          />
-        </div>
-      )}
+      </section>
 
       <div className="home-grid">
         <div className="home-main">
@@ -194,82 +185,69 @@ export function Home() {
             </section>
           )}
 
-          <section className="sec sec-actions" aria-label="Start">
-            <div className="quick">
-              <button className="qa qa-rec" onClick={() => go("record")}>
-                <span className="qa-icon">
-                  <Mic />
-                </span>
-                <b>Record</b>
-                <small>In the room</small>
-              </button>
-              <button className="qa" onClick={() => setBot("now")}>
-                <span className="qa-icon qa-ink">
-                  <Bot />
-                </span>
-                <b>Notetaker</b>
-                <small>Zoom · Meet · Teams</small>
-              </button>
-              <label className="qa">
-                <span className="qa-icon">
-                  <Upload />
-                </span>
-                <b>Import</b>
-                <small>Audio or video</small>
-                <input type="file" accept={ACCEPT} onChange={onImport} />
-              </label>
-              <button className="qa" onClick={() => go("ask")}>
-                <span className="qa-icon qa-hl">
-                  <Sparkles />
-                </span>
-                <b>Ask AI</b>
-                <small>All meetings</small>
-              </button>
-            </div>
-          </section>
-
-          <section className="sec sec-stats" aria-label="This week">
-            <div className="stats">
-              <div>
-                <b>{week.length}</b>
-                <span>meetings this week</span>
-              </div>
-              <div>
-                <b>{weekSec ? minutes(weekSec) : "0 min"}</b>
-                <span>captured</span>
-              </div>
-              <button onClick={() => go("tasks")}>
-                <b>{openCount}</b>
-                <span>open tasks</span>
-              </button>
-              <div className="stat-hide-sm">
-                <b>{hlCount}</b>
-                <span>highlights</span>
-              </div>
-            </div>
-          </section>
-
           <section className="sec sec-meetings">
             <div className="sec-head">
-              <h2 className="sec-title">Meetings</h2>
-              <button className="btn btn-quiet btn-sm" disabled={scanning || rec.state !== "idle"} onClick={recover}>{scanning ? "Looking…" : "Find recordings"}</button>
-              {past.length > 0 && <span className="sec-count mono">{past.length}</span>}
+              <h2 className="sec-title">
+                Library <span>{past.length}</span>
+              </h2>
+              <button className="recover" disabled={scanning || rec.state !== "idle"} onClick={recover}>
+                <History size={16} />
+                {scanning ? "Looking…" : "Find recordings"}
+              </button>
             </div>
-            {report && <p role="status" className="quiet-note">{report}</p>}
+            {past.length > 0 && (
+              <div className="search library-search">
+                <Search />
+                <input
+                  type="search"
+                  placeholder="Search your meetings"
+                  autoFocus={new URLSearchParams(location.search).get("focus") === "search"}
+                  aria-label="Search meetings"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+            )}
+            {report && (
+              <p role="status" className="quiet-note">
+                {report}
+              </p>
+            )}
             {past.length > 0 && (
               <div className="filters" role="group" aria-label="Filter">
                 {(
                   [
                     ["all", "All"],
+                    ["attention", "Needs attention" + (attention ? " · " + attention : "")],
                     ["starred", "Starred"],
-                    ["tasks", "Has open tasks"],
+                    ["tasks", "Open tasks"],
                     ["calls", "From calls"],
                   ] as const
-                ).map(([k, label]) => (
-                  <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
-                    {label}
-                  </button>
-                ))}
+                ).map(
+                  ([k, label]) =>
+                    (k !== "attention" || attention > 0 || filter === k) && (
+                      <button
+                        key={k}
+                        data-filter={k}
+                        aria-pressed={filter === k}
+                        className={filter === k ? "on" : ""}
+                        onClick={() => setFilter(k)}
+                      >
+                        {label}
+                      </button>
+                    ),
+                )}
+                <select
+                  className="more-filters"
+                  aria-label="More meeting filters"
+                  value={filter === "attention" ? "all" : filter}
+                  onChange={(e) => setFilter(e.target.value as typeof filter)}
+                >
+                  <option value="all">{filter === "all" || filter === "attention" ? "More" : "All meetings"}</option>
+                  <option value="starred">Starred</option>
+                  <option value="tasks">Open tasks</option>
+                  <option value="calls">From calls</option>
+                </select>
               </div>
             )}
             {groups.length ? (
@@ -284,20 +262,35 @@ export function Home() {
                 </div>
               ))
             ) : past.length ? (
-              <p className="quiet-note">Nothing matches.</p>
+              <p className="quiet-note">
+                No matching meetings.{" "}
+                <button
+                  className="link-btn"
+                  onClick={() => {
+                    setFilter("all");
+                    setQuery("");
+                  }}
+                >
+                  Clear filters
+                </button>
+              </p>
             ) : (
-              <Features />
+              <div className="blank-library">
+                <div>
+                  <AudioLines size={30} />
+                </div>
+                <h3>No meetings yet</h3>
+                <p>Use the microphone to record. Your audio, transcript and notes will appear here.</p>
+              </div>
             )}
           </section>
         </div>
 
         <aside className="home-side">
-          <section className="sec sec-upcoming card">
+          <section className={`sec sec-upcoming card ${scheduled.length ? "" : "no-items"}`}>
             <div className="sec-head">
               <h2 className="sec-title">Upcoming calls</h2>
-              <button className="link-btn" onClick={() => setBot("later")}>
-                <Plus /> Schedule
-              </button>
+              <CalendarClock size={19} />
             </div>
             {scheduled.length ? (
               <ul className="upcoming">
@@ -306,19 +299,13 @@ export function Home() {
                 ))}
               </ul>
             ) : (
-              <button className="up-empty" onClick={() => setBot("later")}>
-                <CalendarClock />
-                <span>
-                  <b>Nothing scheduled</b>
-                  <small>Paste a Zoom, Meet or Teams link and the notetaker joins at the start time. It only goes where you send it.</small>
-                </span>
-              </button>
+              <p className="quiet-note">No calls scheduled. Choose Schedule to add a Teams, Zoom or Meet link.</p>
             )}
           </section>
 
-          <section className="sec sec-tasks card">
+          <section className={`sec sec-tasks card ${openTasks.length ? "" : "no-items"}`}>
             <div className="sec-head">
-              <h2 className="sec-title">Action items</h2>
+              <h2 className="sec-title">Action items{openCount ? " · " + openCount : ""}</h2>
               <button className="link-btn" onClick={() => go("tasks")}>
                 See all <ChevronRight />
               </button>
@@ -330,7 +317,11 @@ export function Home() {
                 ))}
               </ul>
             ) : (
-              <p className="quiet-note">{past.some((m) => m.notes?.actions.length) ? "All caught up — nothing open." : "Tasks people commit to in meetings show up here, with owners and due dates."}</p>
+              <p className="quiet-note">
+                {past.some((m) => m.notes?.actions.length)
+                  ? "All caught up — nothing open."
+                  : "Tasks from your meeting summaries will appear here."}
+              </p>
             )}
           </section>
         </aside>
@@ -433,50 +424,25 @@ function UpcomingRow({ m }: { m: Meeting }) {
   );
 }
 
-function Features() {
-  const list: [React.ReactNode, string, string][] = [
-    [<Mic />, "Live transcript", "Words appear while people talk, saved every few seconds."],
-    [<Users />, "Who said what", "Speakers are told apart automatically. Rename them once."],
-    [<FileText />, "Summary & outline", "A short brief, chapters with timestamps, decisions and open questions."],
-    [<ListChecks />, "Action items", "Owners and due dates, collected across every meeting."],
-    [<Sparkles />, "Ask AI", "“What did we promise the client?” — answers cite the moment."],
-    [<Highlighter />, "Highlights & comments", "Mark key moments while recording or afterwards."],
-    [<Bot />, "Notetaker for calls", "Send it into a Zoom, Meet or Teams call only when you say so."],
-    [<Languages />, "Export anything", "Word, PDF, ZIP, subtitles, audio — or everything at once."],
-  ];
-  return (
-    <div className="features card">
-      <p className="features-lede">Your first meeting is one tap away. Here's what you get from every recording:</p>
-      <ul>
-        {list.map(([icon, title, body]) => (
-          <li key={title}>
-            <span className="f-icon">{icon}</span>
-            <span>
-              <b>{title}</b>
-              <small>{body}</small>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <button className="btn btn-rec btn-block" onClick={() => go("record")}>
-        <i className="rec-dot" /> Record your first meeting
-      </button>
-    </div>
-  );
-}
-
 function MeetingRow({ m, query }: { m: Meeting; query: string }) {
   const stats = usePieceStats(m);
   const importing = useImportProgress(m.id);
   const status = statusText(m, stats, importing);
-  const match = query.trim()
-    ? m.segments.find((s) => s.text.toLowerCase().includes(query.trim().toLowerCase()))
-    : undefined;
+  const match = query.trim() ? m.segments.find((s) => s.text.toLowerCase().includes(query.trim().toLowerCase())) : undefined;
   const open = m.notes?.actions.filter((a) => !a.done && a.task.trim()).length || 0;
   const hl = m.segments.filter((s) => s.highlight).length;
-  const snippet = match ? `“…${excerpt(match.text, query)}…”` : m.notes?.summary || m.segments.slice(0, 2).map((s) => s.text).join(" ");
+  const snippet = match
+    ? `“…${excerpt(match.text, query)}…”`
+    : m.notes?.summary ||
+      m.segments
+        .slice(0, 2)
+        .map((s) => s.text)
+        .join(" ");
   return (
-    <button className="row" onClick={() => go("m/" + m.id)}>
+    <button className={`row ${needsAttention(m) ? "attention" : ""}`} onClick={() => go("m/" + m.id)}>
+      <span className="file-symbol">
+        {needsAttention(m) ? <CircleAlert /> : m.source === "bot" ? <Bot /> : m.source === "import" ? <Upload /> : <AudioLines />}
+      </span>
       <div className="row-top">
         <span className="row-title">
           {m.starred && <Star className="star-on" />}
@@ -489,6 +455,9 @@ function MeetingRow({ m, query }: { m: Meeting; query: string }) {
         {m.duration > 0 && <span>{minutes(m.duration)}</span>}
         <AvatarStack m={m} size={22} />
       </div>
+      {m.status === "processing" && stats && stats.total > 0 && importing === undefined && (
+        <progress aria-label="Transcribed sections" className="row-progress" max={stats.total} value={stats.done} />
+      )}
       {snippet && <p className="row-snippet">{snippet}</p>}
       {m.peaks.length > 0 && !snippet && <Waveform peaks={m.peaks} bars={72} height={20} className="row-wave" />}
       {(status || open > 0 || hl > 0 || m.tags.length > 0) && (
