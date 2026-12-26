@@ -64,6 +64,14 @@ test('the owner gets in', async () => {
   assert.equal((await call('notes', 'owner-token')).status, 400); // past the sign-in: asks for a transcript
 });
 
+test('sign-in works without the background-processing key', async () => {
+  const saved = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  ACCOUNTS['second-token'] = 'second-id';
+  assert.equal((await call('me', 'second-token')).status, 200);
+  process.env.SUPABASE_SERVICE_ROLE_KEY = saved;
+});
+
 test('the refusal says it is about the sign-in, so the app does not confuse it with a provider error', async () => {
   assert.equal((await (await call('notes')).json()).signIn, true);
 });

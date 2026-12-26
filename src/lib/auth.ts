@@ -73,7 +73,13 @@ function renew(stale: string) {
       return;
     }
     const res = await supabase("token?grant_type=refresh_token", { refresh_token: current.refresh });
-    if (res.ok) return save(toSession(await res.json(), current.email));
+    const renewed = res.ok ? toSession(await res.json(), current.email) : null;
+    if (memory?.access !== stale) {
+      // Signed out (or in as someone else) while this was on its way: that choice wins.
+      if (renewed) void supabase("logout?scope=local", {}, renewed.access).catch(() => {});
+      return;
+    }
+    if (renewed) return save(renewed);
     if (res.status >= 500 || res.status === 429) throw new Error("Your sign-in couldn't be renewed. Please try again shortly.");
     save(null);
   };
