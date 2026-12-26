@@ -1,5 +1,5 @@
 import { json, options } from './_lib/http.js';
-import { respond, NOTES_MODEL } from './_lib/openai.js';
+import { respondJson } from './_lib/openai.js';
 
 const list = { type: 'array', items: { type: 'string' } };
 const schema = {
@@ -31,8 +31,7 @@ export async function POST(request) {
     const { transcript, title = '', speakers = [], today = '' } = await request.json();
     if (!String(transcript || '').trim()) return json(request, { error: 'A transcript is required.' }, 400);
     if (transcript.length > 400000) return json(request, { error: 'This transcript is too long to summarize in one pass.' }, 413);
-    const text = await respond(key, {
-      model: NOTES_MODEL,
+    const notes = await respondJson(key, {
       instructions: [
         'You write meeting notes in the style of Otter.ai: a short summary paragraph, then an outline of the conversation in chronological sections, then action items.',
         'Each transcript line starts with [mm:ss] or [h:mm:ss] and a speaker name. Outline "start" is the section start time in seconds, taken from those stamps.',
@@ -45,7 +44,7 @@ export async function POST(request) {
       input: `Supplied title: ${title || '(none)'}\nToday: ${today}\nSpeakers: ${speakers.join(', ')}\n\nTranscript:\n${transcript}`,
       text: { format: { type: 'json_schema', name: 'meeting_notes', strict: true, schema } }
     });
-    return json(request, JSON.parse(text));
+    return json(request, notes);
   } catch (error) {
     return json(request, { error: error.message || 'Could not create notes.' }, error.status && error.status < 600 ? error.status : 500);
   }

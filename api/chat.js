@@ -1,5 +1,5 @@
 import { json, options } from './_lib/http.js';
-import { respond, NOTES_MODEL } from './_lib/openai.js';
+import { respond } from './_lib/openai.js';
 
 export async function POST(request) {
   const key = process.env.OPENAI_API_KEY;
@@ -16,7 +16,6 @@ export async function POST(request) {
       ? 'You are an assistant for a person\'s meeting library. Answer only from the meeting excerpts provided. Each excerpt starts with a meeting title and date in brackets. Cite meetings by title and date, and include [mm:ss] timestamps when you quote a moment. If the answer is not in the excerpts, say you could not find it. Be concise; use short bullet lists for multiple items.'
       : 'You answer questions about one meeting using only its notes and transcript. Quote or reference [mm:ss] timestamps for the moments you rely on. If something was not discussed, say so. You can also draft emails, recaps, or lists from the meeting when asked. Be concise.';
     const answer = await respond(key, {
-      model: NOTES_MODEL,
       instructions,
       input: [{ role: 'developer', content: `Meeting material:\n${String(context).slice(0, 380000)}` }, ...clean]
     });
