@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 process.env.OPENAI_API_KEY = 'test-key';
+process.env.CRON_SECRET = 'server-secret'; // the routes need a sign-in or the server's own secret
 delete process.env.NOTES_MODEL;
 const { respond, respondJson } = await import('../api/_lib/openai.js');
 
@@ -17,7 +18,7 @@ function mockOpenAI(t, outputs) {
   });
   return requests;
 }
-const post = (body) => new Request('https://recapp.test/api', { method: 'POST', body: JSON.stringify(body) });
+const post = (body) => new Request('https://recapp.test/api', { method: 'POST', headers: { authorization: 'Bearer server-secret' }, body: JSON.stringify(body) });
 
 test('every AI route uses a supported model and reads the answer, not the working notes', async t => {
   const answer = { subject: 'Recap', body: 'Thanks', title: 'Launch plan' };

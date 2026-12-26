@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSignedIn } from "../lib/auth";
+import { SignInBanner } from "./SignIn";
 import {
   ChevronLeft,
   Download,
@@ -325,6 +327,7 @@ function BotBanner({ m }: { m: Meeting }) {
 }
 
 function StatusBanner({ m, status, stats }: { m: Meeting; status: string; stats: ReturnType<typeof usePieceStats> }) {
+  const signedIn = useSignedIn();
   if (m.status === "bot") return <BotBanner m={m} />;
   if (m.status === "needs_audio_processing")
     return (
@@ -347,6 +350,7 @@ function StatusBanner({ m, status, stats }: { m: Meeting; status: string; stats:
         </button>
       </div>
     );
+  if (m.status === "processing" && !signedIn) return <SignInBanner>This recording is saved. Sign in to transcribe it.</SignInBanner>;
   if (m.status === "processing" || status)
     return status ? (
       <div className="banner banner-busy">

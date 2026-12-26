@@ -4,6 +4,7 @@ import { transcriber, pieceStats } from "../lib/transcriber";
 import { importProgress } from "../lib/importer";
 import { isGeneratingNotes } from "../lib/ai";
 import { botLabel } from "../lib/bot";
+import { auth } from "../lib/auth";
 
 // ---------- Routing (hash based so the phone's back gesture works) ----------
 export type Route =
@@ -327,6 +328,7 @@ export function statusText(m: Meeting, stats: ReturnType<typeof usePieceStats>, 
     return m.remoteJob
       ? `Reading and uploading… ${Math.round(importing * 100)}% · keep Recapp open${offline}`
       : `Reading audio… ${Math.round(importing * 100)}%`;
+  if (m.status === "processing" && !auth.signedIn) return "Saved · waiting for you to sign in";
   if (m.status === "processing" && stats && stats.uploading)
     return `Uploading · ${stats.total - stats.uploading} of ${stats.total} parts · keep Recapp open${offline}`;
   if (m.status === "processing" && stats && stats.remote && !stats.pending && m.remoteJob?.sealed)

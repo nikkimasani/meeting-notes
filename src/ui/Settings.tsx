@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, FileArchive, Monitor, Moon, Sun, Bot } from "lucide-react";
 import { botConfigured } from "../lib/bot";
+import { auth, useSignedIn } from "../lib/auth";
 import { BotSheet } from "./BotSheet";
+import { SignInButton } from "./SignIn";
 import { db } from "../lib/db";
 import { useMeetings } from "../lib/store";
 import { back } from "./kit";
@@ -9,6 +11,7 @@ import { ExportSheet } from "./ExportSheet";
 
 export function SettingsScreen() {
   const meetings = useMeetings();
+  const signedIn = useSignedIn();
   const [theme, setTheme] = useState(localStorage.getItem("sd-theme") || "system");
   const [language, setLanguage] = useState(localStorage.getItem("sd-language") || "auto");
   const [usage, setUsage] = useState<{ usage?: number; quota?: number } | undefined>();
@@ -38,6 +41,27 @@ export function SettingsScreen() {
       <h1 className="page-title">
         <span className="hl">Settings</span>
       </h1>
+
+      <section className="set">
+        <h2 className="kicker">Account</h2>
+        <div className="set-row static">
+          <span>
+            <b>{signedIn ? auth.email || "Signed in" : "Signed out"}</b>
+            <small>
+              {signedIn
+                ? "Signed in on this device. Signing out keeps your meetings here."
+                : "Sign in to use transcription, notes, chat and the notetaker. Recording works either way."}
+            </small>
+          </span>
+        </div>
+        {signedIn ? (
+          <button className="btn btn-quiet btn-sm" onClick={() => auth.signOut()}>
+            Sign out
+          </button>
+        ) : (
+          <SignInButton />
+        )}
+      </section>
 
       <section className="set">
         <h2 className="kicker">Export</h2>

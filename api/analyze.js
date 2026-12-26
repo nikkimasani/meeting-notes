@@ -1,8 +1,9 @@
+import { ownerOnly } from './_lib/auth.js';
 import { respondJson } from './_lib/openai.js';
 
 export const config = { runtime: 'edge' };
 
-export default async function handler(request) {
+export default ownerOnly(async (request) => {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   const key = process.env.OPENAI_API_KEY;
   if (!key) return json({ error: 'AI service is not configured.' }, 503);
@@ -34,7 +35,7 @@ export default async function handler(request) {
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Meeting analysis failed.' }, error?.status || 500);
   }
-}
+});
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 }

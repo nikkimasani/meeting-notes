@@ -1,7 +1,8 @@
 import { json, options } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { respond } from './_lib/openai.js';
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return json(request, { error: 'AI service is not configured.' }, 503);
   try {
@@ -23,5 +24,5 @@ export async function POST(request) {
   } catch (error) {
     return json(request, { error: error.message || 'Chat failed.' }, error.status && error.status < 600 ? error.status : 500);
   }
-}
+});
 export const OPTIONS = options;

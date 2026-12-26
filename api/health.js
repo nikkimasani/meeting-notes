@@ -1,4 +1,5 @@
 import { json } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { respond, NOTES_MODEL } from './_lib/openai.js';
 import { POST as notesPost } from './notes.js';
 import { POST as chatPost } from './chat.js';
@@ -9,10 +10,16 @@ import { db } from './_lib/supabase.js';
 // GET /api/health          -> configuration check
 // GET /api/health?deep=1   -> speaks a short sentence with TTS, transcribes it
 //                             with speaker labels, and summarizes it (≈ $0.002).
+//                             Needs the owner's sign-in, because it spends credits.
 export async function GET(request) {
   const key = process.env.OPENAI_API_KEY;
   const out = { ok: !!key, configured: !!key, notesModel: NOTES_MODEL, speakerModel: speakerModel(), transcriptionModel: PLAIN_MODEL, notetaker: process.env.VEXA_API_KEY ? 'vexa' : process.env.RECALL_API_KEY ? 'recall' : 'not set up', checks: {} };
   if (!key || new URL(request.url).searchParams.get('deep') !== '1') return json(request, out, key ? 200 : 503);
+  return deepCheck(request, out, key);
+}
+
+const deepCheck = (request, out, key) => ownerOnly(async () => {
+  const headers = { 'content-type': 'application/json', authorization: request.headers.get('authorization') || '' };
   const step = async (name, fn) => {
     const t = Date.now();
     try { const value = await fn(); out.checks[name] = { ok: true, ms: Date.now() - t, value }; return value; }
@@ -80,17 +87,17 @@ export async function GET(request) {
   if (transcript) {
     const lines = `[0:00] Speaker 1: ${transcript}\n[0:09] Speaker 2: Sounds good, I will book the launch room for Thursday.`;
     await step('notesEndpoint', async () => {
-      const r = await notesPost(new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ transcript: lines, speakers: ['Speaker 1', 'Speaker 2'] }) }));
+      const r = await notesPost(new Request(request.url, { method: 'POST', headers, body: JSON.stringify({ transcript: lines, speakers: ['Speaker 1', 'Speaker 2'] }) }));
       const data = await r.json();
       if (!r.ok) throw new Error(data.error);
       return { title: data.title, outline: data.outline.length, actions: data.action_items.map(a => a.task) };
     });
     await step('chatEndpoint', async () => {
-      const r = await chatPost(new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ context: lines, messages: [{ role: 'user', content: 'Who is sending the budget?' }] }) }));
+      const r = await chatPost(new Request(request.url, { method: 'POST', headers, body: JSON.stringify({ context: lines, messages: [{ role: 'user', content: 'Who is sending the budget?' }] }) }));
       const data = await r.json();
       if (!r.ok) throw new Error(data.error);
       return data.answer.slice(0, 160);
     });
   }
   return json(request, out, out.ok ? 200 : 502);
-}
+})(request);

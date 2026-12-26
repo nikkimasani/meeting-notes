@@ -13,6 +13,7 @@ import { migrateOldData } from "./lib/migrate";
 import { recoverInterruptedRecordings, recorder } from "./lib/recorder";
 import { resumeInterruptedImports } from "./lib/importer";
 import { remote } from "./lib/remote";
+import { auth } from "./lib/auth";
 import { transcriber } from "./lib/transcriber";
 import { botWatcher } from "./lib/bot";
 import { Toasts, go, toast, useRoute } from "./ui/kit";
@@ -103,7 +104,20 @@ function App() {
     if (params.get("action") === "new") {
       history.replaceState(null, "", location.pathname + "#/record");
     }
-    return () => document.removeEventListener("visibilitychange", onHide);
+    // Pick up everything that was waiting for a sign-in.
+    let wasSignedIn = auth.signedIn;
+    const offAuth = auth.subscribe(() => {
+      const justSignedIn = auth.signedIn && !wasSignedIn;
+      wasSignedIn = auth.signedIn;
+      if (!justSignedIn || !store.all().length) return;
+      transcriber.kick();
+      botWatcher.kick();
+      void remote.resumeUploads();
+    });
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      offAuth();
+    };
   }, []);
 
   // Keep a live recording reachable: warn before closing the tab.

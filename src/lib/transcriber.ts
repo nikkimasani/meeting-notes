@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { apiFetch, auth, SignInNeeded } from "./auth";
 import { db } from "./db";
 import { store, uid } from "./store";
 import { RATE, wavBlob, wavDataUrl } from "./audio";
@@ -113,6 +113,11 @@ async function loop() {
         await new Promise<void>((r) => window.addEventListener("online", () => r(), { once: true }));
         continue;
       }
+      if (!auth.signedIn) {
+        // Recordings wait on this device until you sign in.
+        await auth.whenSignedIn();
+        continue;
+      }
       const pending = (await db.pendingPieces()).filter((p) => !inFlight.has(pieceKey(p)));
       if (!pending.length && !inFlight.size) break;
       const now = Date.now();
@@ -171,11 +176,15 @@ async function processPiece(piece: Piece) {
   }
   let data: any;
   try {
-    const res = await fetch(api("api/transcribe"), { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
+    const res = await apiFetch("api/transcribe", { method: "POST", body: form, signal: AbortSignal.timeout(300000) });
     data = await res.json();
     if (res.ok && !Array.isArray(data.segments) && typeof data.text !== "string" && typeof data.transcript !== "string") throw new Error("Invalid transcript response");
     if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), { status: res.status });
   } catch (e: any) {
+    if (e instanceof SignInNeeded) {
+      await db.updatePiece({ ...piece, state: "pending" }); // doesn't count as a failed attempt
+      return;
+    }
     const attempts = piece.attempts + 1;
     const permanent = e.status === 400 || e.status === 413;
     const next = {

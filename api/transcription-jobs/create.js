@@ -1,12 +1,12 @@
 import { json, options } from '../_lib/http.js';
-import { db, requireUser } from '../_lib/supabase.js';
+import { requireOwner } from '../_lib/auth.js';
+import { db } from '../_lib/supabase.js';
 import { waitUntil } from '@vercel/functions';
 
 export async function POST(request) {
   const requestId = request.headers.get('x-client-request-id') || crypto.randomUUID();
   try {
-    const user = await requireUser(request);
-    if (!user) return json(request, { error: 'Sign in is required for background transcription.', requestId }, 401, requestId);
+    const user = await requireOwner(request);
     const body = await request.json();
     const meetingId = String(body.meetingId || '').trim();
     const language = String(body.language || 'auto');
@@ -32,6 +32,7 @@ export async function POST(request) {
     kickWorker(request, requestId);
     return json(request, { jobId, status: 'queued', requestId }, 202, requestId);
   } catch (error) {
+    if (error.status) return json(request, { error: error.message, requestId }, error.status, requestId);
     console.error(JSON.stringify({ event: 'transcription_job_create_failed', requestId, error: error instanceof Error ? error.message : String(error) }));
     return json(request, { error: 'The background transcription job could not be created.', requestId }, 500, requestId);
   }

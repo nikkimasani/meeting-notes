@@ -7,6 +7,7 @@
  * isn't available, or a part fails there, that part is transcribed on the phone.
  */
 import { api } from "./api";
+import { apiFetch, auth } from "./auth";
 import { db } from "./db";
 import { store } from "./store";
 import { wavBlob } from "./audio";
@@ -16,7 +17,7 @@ import type { Piece } from "./types";
 const UPLOADS_AT_ONCE = 3;
 
 async function post(body: Record<string, unknown>) {
-  const res = await fetch(api("api/jobs"), {
+  const res = await apiFetch("api/jobs", {
     signal: AbortSignal.timeout(30000),
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -84,7 +85,7 @@ async function uploadOne(piece: Piece) {
       await db.updatePiece({ ...piece, state: "remote" });
       return;
     } catch (e: any) {
-      if (e?.status === 400 || e?.status === 404) break;
+      if (e?.status === 400 || e?.status === 404 || !auth.signedIn) break;
       await new Promise((r) => setTimeout(r, [1500, 4000, 10000, 20000][attempt]));
     }
   }
@@ -107,7 +108,7 @@ export const remote = {
   /** Starts a server job for this meeting. Returns false to transcribe on the phone instead. */
   async begin(meetingId: string) {
     if (store.get(meetingId)?.remoteJob) return true;
-    if (!navigator.onLine || !(await this.available())) return false;
+    if (!navigator.onLine || !auth.signedIn || !(await this.available())) return false;
     const id = `m${meetingId}${Date.now().toString(36)}`.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
     try {
       await post({ action: "create", id, language: store.get(meetingId)?.language || "auto" });
@@ -174,7 +175,7 @@ let timer: number | undefined;
 let polling = false;
 const stalled = new Map<string, number>();
 function recordStall(id: string) {
-  if (!navigator.onLine || document.hidden) return;
+  if (!navigator.onLine || document.hidden || !auth.signedIn) return;
   const since = stalled.get(id) || Date.now();
   stalled.set(id, since);
   if (Date.now() - since > 300000 && store.get(id)?.status === "processing") {
@@ -194,7 +195,7 @@ async function poll(meetingId: string) {
     return;
   }
   const after = Math.min(...waiting.map((p) => p.index)) - 1;
-  const res = await fetch(api(`api/jobs?id=${encodeURIComponent(id)}&after=${after}`), { cache:"no-store", signal:AbortSignal.timeout(25000) });
+  const res = await apiFetch(`api/jobs?id=${encodeURIComponent(id)}&after=${after}`, { cache:"no-store", signal:AbortSignal.timeout(25000) });
   if (res.status === 404) {
     // The server lost the job (e.g. cleaned up): finish on the phone.
     for (const p of waiting) await db.updatePiece({ ...p, state: "pending" });
@@ -230,7 +231,7 @@ async function poll(meetingId: string) {
 }
 
 async function tick() {
-  if (polling) return;
+  if (polling || !auth.signedIn) return; // signing in kicks the watcher again
   polling = true;
   window.clearTimeout(timer);
   timer = undefined;

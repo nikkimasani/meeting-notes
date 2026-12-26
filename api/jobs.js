@@ -1,5 +1,6 @@
 import { waitUntil } from '@vercel/functions';
 import { json, options } from './_lib/http.js';
+import { isServer, ownerOnly } from './_lib/auth.js';
 import {
   addPart, cleanupOldJobs, createJob, jobsConfigured, jobStatus, partPath, runJob, sealJob, signUpload, stalledJobs
 } from './_lib/recapp-jobs.js';
@@ -9,6 +10,7 @@ import {
 //   POST {action:'part-url', id, idx}              one-time upload URL for part idx
 //   POST {action:'part', id, idx, start, duration} part uploaded → queue it
 //   POST {action:'seal', id, total}                no more parts are coming
+// Everything except ?check=1 needs the owner's sign-in (or the server's own secret).
 //   GET  ?id=…&after=n                             progress + finished parts after n
 //   GET  ?check=1                                  is this set up?
 //   GET  ?cron=1  (Vercel cron, every minute)      restart stalled jobs, clean up old ones
@@ -20,7 +22,7 @@ function runAndContinue(id, origin) {
     .then(outcome => {
       if (outcome === 'budget') {
         return fetch(`${origin}/api/jobs`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'kick', id }),
+          method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.CRON_SECRET || ''}` }, body: JSON.stringify({ action: 'kick', id }),
           signal: AbortSignal.timeout(15000)
         }).catch(() => {});
       }
@@ -33,13 +35,17 @@ export async function GET(request) {
   if (url.searchParams.get('check') === '1') return json(request, { configured: jobsConfigured() });
   if (!jobsConfigured()) return json(request, { error: 'Background transcription is not set up.' }, 503);
   if (url.searchParams.get('cron') === '1') {
-    const secret = process.env.CRON_SECRET;
-    if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) return json(request, { error: 'Unauthorized.' }, 401);
+    if (!isServer(request)) return json(request, { error: 'Unauthorized.' }, 401);
     const ids = await stalledJobs();
     ids.forEach(id => waitUntil(runAndContinue(id, url.origin)));
     const removed = await cleanupOldJobs().catch(() => 0);
     return json(request, { restarted: ids.length, removed });
   }
+  return readJob(request);
+}
+
+const readJob = ownerOnly(async (request) => {
+  const url = new URL(request.url);
   const id = url.searchParams.get('id') || '';
   if (!ID.test(id)) return json(request, { error: 'Missing job id.' }, 400);
   const status = await jobStatus(id, Number(url.searchParams.get('after') ?? -1));
@@ -47,9 +53,9 @@ export async function GET(request) {
   // Checking in also wakes a job that stopped (e.g. after a server restart).
   if (status.waiting && !status.running) waitUntil(runAndContinue(id, url.origin));
   return json(request, status);
-}
+});
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   if (!jobsConfigured()) return json(request, { error: 'Background transcription is not set up.' }, 503);
   const origin = new URL(request.url).origin;
   let body;
@@ -87,6 +93,6 @@ export async function POST(request) {
   } catch (error) {
     return json(request, { error: error.message || 'Something went wrong.' }, 500);
   }
-}
+});
 
 export const OPTIONS = options;

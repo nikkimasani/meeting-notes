@@ -1,7 +1,8 @@
 import { corsHeaders } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { cleanRefs, transcribeWithModels } from './_lib/transcribe-core.js';
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   const requestId = request.headers.get('x-client-request-id') || crypto.randomUUID();
   const startedAt = Date.now();
   const respond = (body, status = 200) => json(request, { ...body, requestId }, status, requestId);
@@ -38,7 +39,7 @@ export async function POST(request) {
     console.error(JSON.stringify({ event: 'transcription_failed', requestId, elapsedMs: Date.now() - startedAt, error: error instanceof Error ? error.message : String(error) }));
     return respond({ error: error instanceof Error ? error.message : 'Transcription failed.' }, 500);
   }
-}
+});
 export async function OPTIONS(request) {
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
