@@ -6,8 +6,11 @@ function config() {
   return { url: url.replace(/\/$/, ''), serviceKey, anonKey };
 }
 
+/** Needs only the project's address and public key, so sign-in works without background processing. */
 export async function requireUser(request) {
-  const { url, anonKey } = config();
+  const url = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const anonKey = process.env.SUPABASE_ANON_KEY;
+  if (!url || !anonKey) throw new Error('Supabase sign-in is not configured.');
   const authorization = request.headers.get('authorization') || '';
   if (!authorization.startsWith('Bearer ')) return null;
   const response = await fetch(`${url}/auth/v1/user`, {

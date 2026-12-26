@@ -1,4 +1,5 @@
 import { json, options } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { respondJson } from './_lib/openai.js';
 
 const schema = {
@@ -7,7 +8,7 @@ const schema = {
   required: ['subject', 'body']
 };
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return json(request, { error: 'AI service is not configured.' }, 503);
   try {
@@ -27,5 +28,5 @@ export async function POST(request) {
   } catch (error) {
     return json(request, { error: error.message || 'Could not draft the email.' }, error.status && error.status < 600 ? error.status : 500);
   }
-}
+});
 export const OPTIONS = options;

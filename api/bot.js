@@ -1,4 +1,5 @@
 import { corsHeaders, json, options } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { vexaConfigured, vexaCreate, vexaStatus, vexaStop, vexaAudio } from './_lib/vexa.js';
 
 // On-demand meeting notetaker via Recall.ai. A bot only joins when the app
@@ -92,6 +93,11 @@ export async function GET(request) {
   const url = new URL(request.url);
   if (url.searchParams.get('check') === '1')
     return json(request, { configured: vexaConfigured() || !!process.env.RECALL_API_KEY, provider: vexaConfigured() ? 'vexa' : process.env.RECALL_API_KEY ? 'recall' : null });
+  return readBot(request);
+}
+
+const readBot = ownerOnly(async (request) => {
+  const url = new URL(request.url);
   const id = url.searchParams.get('id');
   if (!id) return json(request, { error: 'Missing bot id.' }, 400);
   try {
@@ -107,9 +113,9 @@ export async function GET(request) {
   } catch (e) {
     return json(request, { error: e.message }, e.status || 500);
   }
-}
+});
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   try {
     const { action, id, meetingUrl, joinAt, botName } = await request.json();
     if (action === 'create' && vexaConfigured()) return json(request, await vexaCreate({ meetingUrl, joinAt, botName }));
@@ -149,5 +155,5 @@ export async function POST(request) {
   } catch (e) {
     return json(request, { error: e.message || 'Bot request failed.' }, e.status || 500);
   }
-}
+});
 export const OPTIONS = options;

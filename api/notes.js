@@ -1,4 +1,5 @@
 import { json, options } from './_lib/http.js';
+import { ownerOnly } from './_lib/auth.js';
 import { respondJson } from './_lib/openai.js';
 
 const list = { type: 'array', items: { type: 'string' } };
@@ -24,7 +25,7 @@ const schema = {
   required: ['title', 'summary', 'outline', 'action_items', 'decisions', 'key_points', 'open_questions', 'topics', 'sentiment']
 };
 
-export async function POST(request) {
+export const POST = ownerOnly(async (request) => {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return json(request, { error: 'AI service is not configured.' }, 503);
   try {
@@ -48,5 +49,5 @@ export async function POST(request) {
   } catch (error) {
     return json(request, { error: error.message || 'Could not create notes.' }, error.status && error.status < 600 ? error.status : 500);
   }
-}
+});
 export const OPTIONS = options;

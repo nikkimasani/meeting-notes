@@ -16,6 +16,7 @@ import {
 import { Soundscape } from "./Soundscape";
 import { BotSheet } from "./BotSheet";
 import { ExportSheet } from "./ExportSheet";
+import { SignInBanner } from "./SignIn";
 import { store, useMeetings } from "../lib/store";
 import { findRecordings } from "../lib/recovery";
 import { importFile } from "../lib/importer";
@@ -175,6 +176,7 @@ export function Home() {
 
       <div className="home-grid">
         <div className="home-main">
+          <SignInBanner>Sign in to turn recordings into transcripts and notes. You can still record while signed out.</SignInBanner>
           {(rec.state !== "idle" || liveBots.length > 0) && (
             <section className="sec sec-live">
               <h2 className="sec-title">Happening now</h2>

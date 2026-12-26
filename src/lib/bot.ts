@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { apiFetch, auth } from "./auth";
 import { db } from "./db";
 import { newMeeting, store, uid } from "./store";
 import { generateNotes } from "./ai";
@@ -29,7 +30,7 @@ export async function botConfigured(): Promise<boolean> {
 }
 
 export async function sendBot(opts: { url: string; title?: string; joinAt?: string | null }) {
-  const res = await fetch(api("api/bot"), {
+  const res = await apiFetch("api/bot", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "create", meetingUrl: opts.url.trim(), joinAt: opts.joinAt || null }),
@@ -61,7 +62,7 @@ export async function sendBot(opts: { url: string; title?: string; joinAt?: stri
 
 async function botAction(m: Meeting, action: "leave" | "cancel") {
   if (!m.bot) return;
-  const res = await fetch(api("api/bot"), {
+  const res = await apiFetch("api/bot", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action, id: m.bot.id }),
@@ -137,7 +138,7 @@ export const botWatcher = {
 };
 
 async function tick() {
-  if (running) return;
+  if (running || !auth.signedIn) return; // signing in kicks the watcher again
   running = true;
   try {
     const active = store.all().filter((m) => m.status === "bot" && m.bot);
@@ -154,7 +155,7 @@ async function check(m: Meeting) {
   if (m.bot.code === "scheduled" && m.bot.joinAt && +new Date(m.bot.joinAt) - Date.now() > 3 * 60_000) return;
   let data: any;
   try {
-    const res = await fetch(api(`api/bot?id=${encodeURIComponent(m.bot.id)}`));
+    const res = await apiFetch(`api/bot?id=${encodeURIComponent(m.bot.id)}`);
     data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 404) store.update(m.id, { status: "error", error: "The notetaker for this meeting no longer exists." });
@@ -188,7 +189,7 @@ async function finish(m: Meeting, data: any) {
     // 1. Audio (for playback + export)
     if (data.audioUrl && !m.audioFiles.length) {
       try {
-        const res = await fetch(String(data.audioUrl).startsWith("/api/") ? api(data.audioUrl) : api(`api/recall-audio?u=${encodeURIComponent(data.audioUrl)}`));
+        const res = await (String(data.audioUrl).startsWith("/api/") ? apiFetch(data.audioUrl) : fetch(api(`api/recall-audio?u=${encodeURIComponent(data.audioUrl)}`)));
         if (res.ok) {
           const buf = await res.arrayBuffer();
           const type = (res.headers.get("content-type") || "audio/mpeg").split(";")[0];

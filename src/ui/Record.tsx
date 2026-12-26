@@ -5,6 +5,8 @@ import { BotSheet } from "./BotSheet";
 import { recorder } from "../lib/recorder";
 import { newMeeting, store, useMeeting } from "../lib/store";
 import { speakerName } from "../lib/ai";
+import { useSignedIn } from "../lib/auth";
+import { SignInBanner } from "./SignIn";
 import { Avatar, back, clock, go, toast, useOnline, usePieceStats } from "./kit";
 import { useRecorder } from "./Rail";
 
@@ -102,6 +104,7 @@ function Live() {
   const m = useMeeting(rec.meetingId || undefined);
   const stats = usePieceStats(m);
   const online = useOnline();
+  const signedIn = useSignedIn();
   const list = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(true);
   const [marked, setMarked] = useState(0);
@@ -155,6 +158,7 @@ function Live() {
           <WifiOff /> Offline — audio is still being saved and will transcribe when you reconnect.
         </div>
       )}
+      <SignInBanner>You're signed out. Audio is still being saved, and it will transcribe once you sign in.</SignInBanner>
       {rec.state === "interrupted" && (
         <div className="notice notice-warn">
           <span>The microphone was interrupted (a call, Siri, or another app). Resume when the microphone is available.</span>
@@ -203,7 +207,7 @@ function Live() {
               <i />
               <i />
             </span>
-            {behind > 1 ? `Transcribing… (${behind} parts waiting${online ? "" : " for connection"})` : "Listening"}
+            {behind > 1 ? `Transcribing… (${behind} parts waiting${!online ? " for connection" : signedIn ? "" : " for you to sign in"})` : "Listening"}
           </div>
         )}
       </div>

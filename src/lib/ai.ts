@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { apiFetch } from "./auth";
 import { store, uid } from "./store";
 import type { ChatMessage, Meeting, Notes } from "./types";
 
@@ -32,7 +32,7 @@ export async function generateNotes(meetingId: string) {
   notesInFlight.add(meetingId);
   store.update(meetingId, { notesError: undefined });
   try {
-    const res = await fetch(api("api/notes"), {
+    const res = await apiFetch("api/notes", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -85,7 +85,7 @@ export async function generateNotes(meetingId: string) {
 }
 
 async function chatRequest(messages: ChatMessage[], context: string, scope: "meeting" | "library") {
-  const res = await fetch(api("api/chat"), {
+  const res = await apiFetch("api/chat", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ messages: messages.map(({ role, content }) => ({ role, content })), context, scope }),
@@ -194,7 +194,7 @@ export async function draftFollowup(meetingId: string) {
   followupInFlight.add(meetingId);
   store.update(meetingId, {});
   try {
-    const res = await fetch(api("api/followup"), {
+    const res = await apiFetch("api/followup", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ context: meetingContext(m) }),

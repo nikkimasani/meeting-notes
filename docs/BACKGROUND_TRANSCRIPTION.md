@@ -1,6 +1,6 @@
 # Background transcription setup
 
-Background transcription is durable and opt-in. The existing `/api/transcribe` endpoint remains available as the unsigned/synchronous fallback.
+Background transcription is durable and opt-in. The existing `/api/transcribe` endpoint remains available as the synchronous fallback. Every endpoint needs the sign-in of an account listed in `RECAPP_OWNER_IDS`.
 
 ## Architecture
 
@@ -20,6 +20,7 @@ No browser must remain open after all chunks and the job manifest have uploaded.
    - `SUPABASE_URL` (for example `https://<project-ref>.supabase.co`)
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (server only; never use a `VITE_` prefix)
+   - `RECAPP_OWNER_IDS` (Supabase user ids allowed to use Recapp, separated by commas)
    - `CRON_SECRET` (a long random value; Vercel sends it as `Authorization: Bearer ...`)
 3. Redeploy Vercel. Confirm `/api/transcription-jobs/process` appears in Functions and the cron is enabled. On plans that do not support five-minute cron frequency, invoke this endpoint from a trusted scheduler with the same bearer secret.
 
@@ -63,7 +64,7 @@ from each meeting to Deepgram with model improvement opted out. With no key,
 the backend uses OpenAI's existing speaker model until February 26, 2027.
 After that date, or if Deepgram fails, `gpt-transcribe` still provides text.
 
-On the preview URL, check `/api/health?deep=1` for passing `gpt-transcribe`
+On the preview URL, check `/api/health?deep=1` (with the owner's access token or `CRON_SECRET` as a bearer token) for passing `gpt-transcribe`
 and `deepgram-nova-3` checks. Import a recording with two speakers who return
 in later chunks and compare the labels and timestamps against playback. Repeat
 with a live recording before enabling the key in production and redeploying.

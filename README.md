@@ -26,6 +26,7 @@ npm run dev
 
 - Vercel: import the repository, run `npm run build`, and publish `dist`.
 - Set `OPENAI_API_KEY` in Vercel for transcription and AI features.
+- Set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `RECAPP_OWNER_IDS` in Vercel. Only the Supabase user ids listed there (separated by commas) can use transcription, notes, chat and the notetaker. With none listed, the server refuses everyone.
 - For background transcription, follow [docs/BACKGROUND_TRANSCRIPTION.md](docs/BACKGROUND_TRANSCRIPTION.md). The direct transcription endpoint remains available as a fallback.
 
 Microphone access requires HTTPS.

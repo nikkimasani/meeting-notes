@@ -22,7 +22,7 @@ test('background worker requires a server-side bearer secret', async () => {
 
 test('job creation validates ownership and chunk limits', async () => {
   const source = await read('api/transcription-jobs/create.js');
-  assert.match(source, /requireUser\(request\)/);
+  assert.match(source, /requireOwner\(request\)/);
   assert.match(source, /chunks\.length > 240/);
   assert.match(source, /startsWith\(`\$\{user\.id\}\//);
 });

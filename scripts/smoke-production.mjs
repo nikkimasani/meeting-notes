@@ -20,4 +20,9 @@ assert.equal(cors.headers.get('access-control-allow-origin'), cloudflareUrl);
 const worker = await fetch(`${appUrl}/api/transcription-jobs/process`);
 assert.equal(worker.status, 401, 'Background worker must reject unauthenticated requests');
 
+for (const path of ['me', 'jobs?id=smoke-test', 'bot?id=google_meet/smoke-test', 'health?deep=1']) {
+  const refused = await fetch(`${appUrl}/api/${path}`);
+  assert.equal(refused.status, 401, `/api/${path} must reject requests without a sign-in`);
+}
+
 console.log('Production smoke checks passed.');
