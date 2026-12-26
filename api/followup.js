@@ -1,5 +1,5 @@
 import { json, options } from './_lib/http.js';
-import { respond, NOTES_MODEL } from './_lib/openai.js';
+import { respondJson } from './_lib/openai.js';
 
 const schema = {
   type: 'object', additionalProperties: false,
@@ -13,8 +13,7 @@ export async function POST(request) {
   try {
     const { context = '', tone = 'friendly' } = await request.json();
     if (!String(context).trim()) return json(request, { error: 'There is nothing to write a follow-up from yet.' }, 400);
-    const text = await respond(key, {
-      model: NOTES_MODEL,
+    const email = await respondJson(key, {
       instructions: [
         'Write the follow-up email the meeting organizer would send to the other attendees after this meeting.',
         `Tone: ${String(tone).slice(0, 40)}, professional, plain language.`,
@@ -24,7 +23,7 @@ export async function POST(request) {
       input: `Meeting material:\n${String(context).slice(0, 200000)}`,
       text: { format: { type: 'json_schema', name: 'followup_email', strict: true, schema } }
     });
-    return json(request, JSON.parse(text));
+    return json(request, email);
   } catch (error) {
     return json(request, { error: error.message || 'Could not draft the email.' }, error.status && error.status < 600 ? error.status : 500);
   }

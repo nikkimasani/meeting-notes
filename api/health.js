@@ -73,7 +73,7 @@ export async function GET(request) {
   }
   if (transcript) {
     await step('notes', async () => {
-      const text = await respond(key, { model: NOTES_MODEL, input: `Summarize in one sentence: ${transcript}` });
+      const text = await respond(key, { input: `Summarize in one sentence: ${transcript}` });
       return text.slice(0, 200);
     });
   }
