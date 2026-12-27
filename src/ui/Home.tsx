@@ -12,6 +12,7 @@ import {
   Download,
   ListChecks,
   Highlighter,
+  Mic,
 } from "lucide-react";
 import { Soundscape } from "./Soundscape";
 import { BotSheet } from "./BotSheet";
@@ -22,6 +23,7 @@ import { findRecordings } from "../lib/recovery";
 import { importFile } from "../lib/importer";
 import { botLabel, cancelBot } from "../lib/bot";
 import type { Meeting } from "../lib/types";
+import { nextPrep, type Prep } from "../lib/prep";
 import {
   AvatarStack,
   SourceBadge,
@@ -135,6 +137,8 @@ export function Home() {
     go("m/" + id + "?tab=transcript");
   };
 
+  const prep = nextPrep(meetings);
+
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
   return (
@@ -157,6 +161,10 @@ export function Home() {
             ? `${week.length} meeting${week.length === 1 ? "" : "s"} · ${minutes(weekSec)} in the last 7 days`
             : "Record a conversation or bring in a file."}
         </p>
+        <button className="studio-record" onClick={() => go("record")}>
+          <Mic />
+          {rec.state === "idle" ? "Record" : "Return to recording"}
+        </button>
         <div className="studio-actions">
           <button onClick={() => document.getElementById("audio-import")?.click()}>
             <Upload />
@@ -186,6 +194,8 @@ export function Home() {
               ))}
             </section>
           )}
+
+          {prep && rec.state === "idle" && <PrepCard prep={prep} />}
 
           <section className="sec sec-meetings">
             <div className="sec-head">
@@ -332,6 +342,53 @@ export function Home() {
       <BotSheet open={bot !== null} mode={bot || "now"} onClose={() => setBot(null)} />
       <ExportSheet open={exportOpen} onClose={() => setExportOpen(false)} meetings={past} />
     </div>
+  );
+}
+
+function PrepCard({ prep }: { prep: Prep }) {
+  const { last, open } = prep;
+  return (
+    <section className="sec card prep">
+      <h2>Before {prep.title}</h2>
+      <p className="prep-when quiet-note">
+        {prep.at ? `${dayLabel(prep.at.toISOString())} at ${timeOf(prep.at.toISOString())}. ` : ""}Last met{" "}
+        {new Date(last.createdAt).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}.
+      </p>
+      {open.length > 0 && (
+        <>
+          <h3>Still open</h3>
+          <ul className="task-list">
+            {open.slice(0, 5).map(({ m, a }) => (
+              <TaskRow key={m.id + a.id} m={m} a={a} />
+            ))}
+          </ul>
+        </>
+      )}
+      {prep.decisions.length > 0 && (
+        <>
+          <h3>Decided last time</h3>
+          <ul>
+            {prep.decisions.map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {prep.questions.length > 0 && (
+        <>
+          <h3>Left unanswered</h3>
+          <ul>
+            {prep.questions.map((q) => (
+              <li key={q}>{q}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!open.length && !prep.decisions.length && !prep.questions.length && <p className="prep-sum">{last.notes?.summary}</p>}
+      <button className="link-btn" onClick={() => go("m/" + last.id)}>
+        Read last time’s notes <ChevronRight />
+      </button>
+    </section>
   );
 }
 
