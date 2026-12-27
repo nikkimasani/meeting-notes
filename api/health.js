@@ -9,7 +9,7 @@ import { db } from './_lib/supabase.js';
 
 // GET /api/health          -> configuration check
 // GET /api/health?deep=1   -> speaks a short sentence with TTS, transcribes it
-//                             with speaker labels, and summarizes it (≈ $0.002).
+//                             with speaker labels, and summarizes it (under $0.01).
 //                             Needs the owner's sign-in, because it spends credits.
 export async function GET(request) {
   const key = process.env.OPENAI_API_KEY;
@@ -26,9 +26,10 @@ const deepCheck = (request, out, key) => ownerOnly(async () => {
     catch (e) { out.ok = false; out.checks[name] = { ok: false, ms: Date.now() - t, error: e.message }; return null; }
   };
   const audio = await step('tts', async () => {
-    const r = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: 'alloy', response_format: 'wav', input: 'Hi team. Quick update: Sam will send the budget by Friday, and we agreed to launch the trailer on the third.' })
+    if (!process.env.DEEPGRAM_API_KEY) throw new Error('DEEPGRAM_API_KEY is needed to speak the test sentence.');
+    const r = await fetch('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&container=wav', {
+      method: 'POST', headers: { Authorization: `Token ${process.env.DEEPGRAM_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Hi team. Quick update: Sam will send the budget by Friday, and we agreed to launch the trailer on the third.' })
     });
     if (!r.ok) throw new Error(`TTS ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const buf = await r.arrayBuffer();
